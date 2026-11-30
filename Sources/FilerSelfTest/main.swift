@@ -1,5 +1,8 @@
 import ChartFilerCore
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Run with:  swift run FilerSelfTest
 // Checks the reading rules against made-up documents. No network, no DrChrono, no real patients.
