@@ -4,21 +4,28 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The compiler's working files and the finished app are kept OUTSIDE the project folder. The project may
+# live in Google Drive or iCloud, and a synced folder breaks the build (it mangles the compiler's bundles
+# and adds file attributes that code signing refuses).
+SCRATCH="$HOME/Library/Caches/DrChronoFrontDeskAssistant-build"
+OUT="$HOME/Applications"
+mkdir -p "$SCRATCH" "$OUT"
+
 echo "1/3  Checking the rules (no network, no DrChrono)..."
-swift run -c release LetterSelfTest
-swift run -c release FilerSelfTest
-if swift test 2>/dev/null | tail -3; then
+swift run -c release --scratch-path "$SCRATCH" LetterSelfTest
+swift run -c release --scratch-path "$SCRATCH" FilerSelfTest
+if swift test --scratch-path "$SCRATCH" 2>/dev/null | tail -3; then
     echo "Estimate tests passed."
 else
     echo "NOTE: the estimate tests could not run (they need Xcode, not only the command line tools). Carrying on."
 fi
 
 echo "2/3  Building..."
-swift build -c release --product DrChronoFrontDeskAssistant
-BIN="$(swift build -c release --show-bin-path)/DrChronoFrontDeskAssistant"
+swift build -c release --scratch-path "$SCRATCH" --product DrChronoFrontDeskAssistant
+BIN="$(swift build -c release --scratch-path "$SCRATCH" --show-bin-path)/DrChronoFrontDeskAssistant"
 
 echo "3/3  Making the app..."
-APP="build/DrChronoFrontDeskAssistant.app"
+APP="$OUT/DrChronoFrontDeskAssistant.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/DrChronoFrontDeskAssistant"
@@ -59,5 +66,5 @@ codesign --force --sign - "$APP"
 touch "$APP"
 
 echo
-echo "Built: $(pwd)/$APP"
-echo "Move it to /Applications, then open it."
+echo "Built: $APP"
+echo "It is in the Applications folder inside your home folder. Open it from there (or from Spotlight)."

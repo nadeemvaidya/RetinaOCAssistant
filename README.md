@@ -30,7 +30,10 @@ xcode-select --install        # once, if Apple's developer tools are not install
 ./build_app.sh
 ```
 
-The script runs the self-tests, then builds `build/DrChronoFrontDeskAssistant.app`. Move it to Applications.
+The script runs the self-tests, then builds `DrChronoFrontDeskAssistant.app` into the **Applications folder
+inside your home folder** (`~/Applications`). Nothing is built inside the project folder: the compiler's
+working files go to `~/Library/Caches/DrChronoFrontDeskAssistant-build`, because a project kept in Google
+Drive or iCloud cannot be built in place.
 After each rebuild macOS asks once more whether the app may use its Keychain items: choose Always Allow.
 The first time it opens, allow its notifications when macOS asks.
 
