@@ -90,14 +90,138 @@ The copy happens once. `migrated.json` in the app's folder lists what was copied
 
 ## Chart filing
 
+Everything ChartFiler did is here: the reading, matching and filing code is ChartFiler's own, unchanged.
+Only its sign-in and its settings screen moved (to the Settings window).
+
 * Choose the watched folder in Settings > Chart Filer. Watching starts by itself whenever the app is open
   and signed in. Closing the windows leaves the app in the menu bar, still watching.
-* When a PDF is saved into the folder, the **Chart Filer** window opens: Activity, Not Filed, Prior Auths
-  and Insurance Cards, as in ChartFiler. A **Chart Filer** button also appears in the main window's toolbar
-  while something is waiting for a person. The window is always reachable from the Window menu and the
-  menu bar item.
+* When a PDF is saved into the watched folder or the fax folder, the **Chart Filer** window opens:
+  Activity, Not Filed, Prior Auths and Insurance Cards, as in ChartFiler. A **Chart Filer** button also
+  appears in the main window's toolbar while something is waiting for a person. The window is always
+  reachable from the Window menu and the menu bar item.
 * It starts in **test mode** unless ChartFiler's settings were copied over: it writes to DrChrono only for
-  the test patient and shows what it would do for everyone else.
+  the test patient, shows what it would do for everyone else (purple lines), and moves those files to
+  `Simulated (test mode)`.
+
+### What it does with a PDF
+
+1. **Picks it up** as soon as it has finished saving.
+2. **Reads it.** Text PDFs are read directly; scans, faxes and rotated pages are read by OCR.
+3. **Decides what it is**: an EOB, a prior authorization, an insurance card, or any other document.
+   An insurance card takes its own route: see "Insurance cards" below.
+4. **Finds the patient(s)** named in it and looks each one up in DrChrono.
+   A name alone is never enough. It must be backed by the date of birth, the insurance ID,
+   or (EOBs) a visit on the date of service that billed the same procedure code.
+5. **Several patients in one PDF**: makes one copy per patient. In each copy every other patient's
+   lines are blacked out, and those pages are turned into pictures so the hidden text is gone from the
+   file. Each blacked-out page is then read back by OCR; if another patient's name or ID can still be
+   read, that copy is not uploaded.
+6. **Whenever the patient is identified, it uploads** the PDF to the chart (Documents), tagged `EOB`,
+   `prior auth` or `scanned`, and moves it to **`Filed Successfully`** (in the shared folder when one
+   is set, otherwise inside the watched folder) as `EOB - LastName.pdf`,
+   `Prior Auth - LastName.pdf` or `Document - LastName.pdf`. Doubts about amounts or authorization
+   details never hold the upload back.
+7. **Every EOB and every prior authorization gets a DrChrono task** assigned to the **Front Office**
+   user group, linked to the patient and the document. The task says what was read from the PDF, what
+   the app already did, and what to check. One task per patient.
+   * **EOB**: when every amount column was identified and the payments add up to the check total, the app
+     also creates the EOB record (payer, check/EFT number, date, total, the scanned EOB) and adds a
+     billing note on each visit. When they do not, it writes neither and the task says why.
+   * **Prior authorization**: the number, dates, visits/units, codes and status are in the task, in the
+     document description, and on the **Prior Auths** tab with Copy buttons.
+8. **A PDF that cannot be filed** raises a macOS notification and appears on the **Not Filed** tab with
+   the reason. With a shared folder it is moved to **`Not Filed`** in that folder; without one it stays
+   where it was saved. The app leaves it alone after that; **Try again** on that tab has it processed
+   once more. This is what happens when the patient cannot be identified, the PDF cannot be read, a safe
+   redacted copy cannot be made, or DrChrono refuses the upload. In a multi-patient PDF the patients
+   that were identified are still filed, and the original goes to Not Filed for the rest.
+
+### The fax folder (surgery centers)
+
+A second folder. A PDF saved in it is **faxed to the surgery center named in it and filed in the chart
+as well**. The two do not depend on each other.
+
+* **Recipients** are in Settings > Chart Filer: a name exactly as it is printed on the forms (for example
+  `Barranca Surgery Center`) and a fax number. Add as many as you need.
+* **Routing**: the PDF's text (OCR for scans) is searched for each name, ignoring case, spacing and line
+  breaks. Exactly one center named: the whole PDF is emailed to `1<number>@nextivafax.com`, from the
+  "Send from" address, with the subject `Surgical Forms`, an empty body, and the PDF attached as
+  `SurgicalForms.pdf` (Nextiva refuses attachment names with special characters).
+* **No center named, or more than one**: nothing is faxed, the PDF is still filed, a notification says
+  "A PDF was not faxed", and the Not Filed tab shows it as NOT FAXED.
+* **Filing**: in the chart as `Surgical Forms`, tagged `surgical forms`.
+* **Sending** uses Gmail with Google's own sign-in. The app asks for one Gmail permission, sending;
+  it cannot read mail. It sends when Google is signed in as the "Send from" address, or as an account
+  that has it as a verified "Send mail as" alias (tick the alias box in Settings > Sign-In). Nextiva accepts faxes
+  only from the fax user's own (primary) email address; whether it accepts an alias is worth one test
+  fax sent by hand from Gmail with From set to the alias.
+* **"Sent" means the email was handed to Gmail.** Whether the fax went through is reported by Nextiva,
+  by email to the sender, as it is when you fax by hand.
+* **Test mode**: faxes are only simulated, unless you enter a test fax number in Settings > Sign-In; then they go
+  to that number instead of the surgery center.
+
+
+### Google setup (once, also used by the letters)
+
+1. In Google Cloud Console (signed in to your Workspace), create a project, enable the **Gmail API**, and
+   set the OAuth consent screen to **Internal**.
+2. Create an **OAuth client ID** of type **Desktop app**. Copy its client ID and client secret into
+   Settings > Sign-In.
+3. Click **Sign in to Google** and sign in as the "Send from" address.
+
+### Two Macs
+
+Each Mac watches **its own folder**, so a PDF only ever exists on one Mac and is filed once. To collect
+the results in one place, choose the same **shared folder** in Settings > Chart Filer on both Macs: filed PDFs go to
+`Filed Successfully` in it and unfiled ones to `Not Filed` in it.
+
+* The **Not Filed** and **Prior Auths** lists, with their Copy buttons, appear only on the Mac whose
+  folder picked the PDF up.
+* Each Mac signs in to DrChrono (and Google) itself; sign-ins are never copied between Macs.
+* As a safety net, every uploaded document carries a fingerprint tag (`cf` + letters and digits). If the
+  very same PDF is saved on both Macs, the second one finds the tag in the chart and does not upload again.
+* If the shared folder cannot be reached, filed PDFs stay with that Mac's own folders until it can.
+
+### Insurance cards
+
+A scan of an insurance card (page 1 = front, page 2 = back) is **never written by the app on its own**.
+
+1. The app reads the company, member ID, group number, plan name, payer ID and the name on the card,
+   looks for the patient, and moves the PDF to **`Insurance Cards - Waiting`** inside the watched folder.
+   A macOS notification says a card is waiting. Nothing is in DrChrono yet.
+2. On the **Insurance Cards** tab, check the patient (the DrChrono patient ID is filled in when the app
+   found one; type it when it did not), correct any field, and choose **Primary, Secondary or Tertiary**.
+3. **Show what is on file** tells you what that slot holds now (company and the last four characters of
+   the ID) and whether saving would replace it or update it.
+4. **Look up payer ID** searches DrChrono's payer list by the company name; click a result to use its ID.
+5. **Save to DrChrono** uploads the scan to the chart's Documents (tag `insurance card`), writes the
+   chosen insurance with the card pictures, reads it back to confirm, and moves the PDF to
+   `Filed Successfully` as `Insurance Card - LastName.pdf`. **Discard** takes the card off the list
+   and writes nothing.
+
+Rules it follows:
+
+* Same ID number as what is on file in that slot: the card's fields are laid over the existing record,
+  so the subscriber details and plan type already there are kept.
+* A different ID number: the slot is replaced with a new record holding only what is on the card, with
+  "subscriber is the patient" set. If the patient is not the subscriber, finish that in DrChrono.
+* In test mode, insurance can be saved only for the test patient.
+* DrChrono's own warning applies: changing insurance information may make past appointments unbillable.
+* Card text is small and often printed over a pattern, so OCR mistakes are likely. Read every field
+  against the card before saving. A page that only looks like a card (some registration forms) may land
+  on this tab; Discard it and file it by hand.
+
+### What DrChrono's API does not allow (checked in its published reference)
+
+| You asked for | What the API allows | What the app does |
+|---|---|---|
+| Post the EOB to billing for the visit | Insurance payments and adjustments on billing lines are read-only (`/api/transactions` is GET only) | Billing note on the visit plus a Front Office task; staff post the payment |
+| Add the prior auth to the Authorizations section | `/api/patient_authorizations` is GET only | Files the letter and creates a Front Office task with the details to enter |
+| Post to the EOB section | `POST /api/eobs` exists | Creates the EOB record |
+
+Not yet tried against DrChrono from this app: creating an EOB record, adding a billing
+note, finding the user group, creating a task, reading authorizations, writing insurance through the
+patient record, and faxing. Try each on the test patient first, in test mode.
 
 ## Good to know
 
