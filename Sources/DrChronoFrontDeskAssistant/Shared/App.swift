@@ -1,0 +1,111 @@
+import AppKit
+import SwiftUI
+import UserNotifications
+
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard Notifier.available else { return }
+        UNUserNotificationCenter.current().delegate = self
+        Notifier.askPermission()
+    }
+
+    /// Closing the windows does not stop the folder watching; the app stays in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Show the notification even when this app is the one in front.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    /// Clicking the notification brings the app forward.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        NSApp.activate(ignoringOtherApps: true)
+        completionHandler()
+    }
+}
+
+/// The menu bar item: the app keeps watching the folder from here when its windows are closed.
+struct MenuContent: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var filer: FilerModel
+    @Environment(\.openWindow) private var openWindow
+
+    private func show(_ id: String) {
+        openWindow(id: id)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    var body: some View {
+        Text(session.signedIn ? "Chart Filer: \(filer.status)" : "Not signed in to DrChrono")
+        Divider()
+        Button("Open Front Desk Assistant") { show("main") }
+        Button(filer.waiting > 0 ? "Open Chart Filer (\(filer.waiting) waiting)" : "Open Chart Filer") { show("filer") }
+        Button("Settings…") { show("settings") }
+        Divider()
+        Button("Quit Front Desk Assistant") { NSApp.terminate(nil) }
+    }
+}
+
+@main
+struct FrontDeskAssistantApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var session: Session
+    @StateObject private var copay: CopayStore
+    @StateObject private var letters: LettersModel
+    @StateObject private var filer: FilerModel
+
+    @MainActor
+    init() {
+        // Needed so the window comes to the front when run from Xcode or `swift run`.
+        NSApplication.shared.setActivationPolicy(.regular)
+        // Before anything is loaded: bring over what the three separate apps kept on this Mac.
+        Migration.runOnce()
+        let session = Session()
+        _session = StateObject(wrappedValue: session)
+        _copay = StateObject(wrappedValue: CopayStore(session: session))
+        _letters = StateObject(wrappedValue: LettersModel(session: session))
+        _filer = StateObject(wrappedValue: FilerModel(session: session))
+    }
+
+    var body: some Scene {
+        // The main view: the day's schedule with the estimates, and a Fax Letter button on each visit.
+        Window("DrChrono Front Desk Assistant", id: "main") {
+            ContentView()
+                .environmentObject(session)
+                .environmentObject(copay)
+                .environmentObject(letters)
+                .environmentObject(filer)
+                .frame(minWidth: 1080, minHeight: 560)
+                .onAppear { NSApplication.shared.activate(ignoringOtherApps: true) }
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { session.open("settings") }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
+
+        // Opens by itself when a PDF lands in the watched folder.
+        Window("Chart Filer", id: "filer") {
+            FilerWindow()
+                .environmentObject(session)
+                .environmentObject(filer)
+        }
+
+        Window("Settings", id: "settings") {
+            SettingsView()
+                .environmentObject(session)
+                .environmentObject(copay)
+                .environmentObject(letters)
+                .environmentObject(filer)
+        }
+
+        MenuBarExtra("Front Desk Assistant", systemImage: "doc.text.magnifyingglass") {
+            MenuContent()
+                .environmentObject(session)
+                .environmentObject(filer)
+        }
+    }
+}

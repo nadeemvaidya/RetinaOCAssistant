@@ -1,0 +1,265 @@
+import ChartFilerCore
+import Foundation
+
+// Run with:  swift run FilerSelfTest
+// Checks the reading rules against made-up documents. No network, no DrChrono, no real patients.
+
+var checks = 0
+var failures = 0
+
+func expect(_ ok: Bool, _ what: String) {
+    checks += 1
+    if !ok {
+        failures += 1
+        print("FAIL: \(what)")
+    }
+}
+
+func page(_ texts: [String], number: Int = 0) -> [TextLine] {
+    texts.enumerated().map { i, t in
+        TextLine(page: number, text: t, rect: CGRect(x: 36, y: 760 - Double(i) * 14, width: 500, height: 10))
+    }
+}
+
+func money(_ s: String) -> Decimal { Decimal(string: s)! }
+
+// MARK: dates, money, names
+
+expect(Dates.parse("11/10/2026")?.iso == "2026-11-10", "date MM/DD/YYYY")
+expect(Dates.parse("7/8/23")?.iso == "2023-07-08", "date with a two-digit year")
+expect(Dates.parse("Jul/21/1952")?.iso == "1952-07-21", "date Mon/DD/YYYY")
+expect(Dates.parse("March 4, 1950")?.iso == "1950-03-04", "date Month D, YYYY")
+expect(Dates.parse("2026-11-03")?.iso == "2026-11-03", "date ISO")
+expect(Dates.parse("13/45/2026") == nil, "impossible date refused")
+expect(Dates.parseCompact("110326")?.iso == "2026-11-03", "date MMDDYY")
+expect(Dates.findAll("Reference - 12/30/2021 Follow-Up - 7/8/2023").count == 2, "two dates in a line")
+expect(Money.findAll("$1,234.56 (12.50) -3.00").map { Money.format($0) } == ["1234.56", "-12.50", "-3.00"], "money forms")
+expect(Money.findAll("dated 01.15.2026").isEmpty, "a date is not money")
+expect(Names.parse("DOE, JOHN A")?.last == "DOE" && Names.parse("DOE, JOHN A")?.first == "JOHN", "name Last, First M")
+expect(Names.parse("John Q Smith")?.last == "Smith" && Names.parse("John Q Smith")?.first == "John", "name First M Last")
+expect(Names.parse("Do, Thanh")?.last == "Do", "a two-letter surname is kept")
+expect(Names.parse("Responsibility") == nil, "a single word is not a name")
+expect(Names.norm("O'Neil-Smith") == "oneilsmith", "name normalising")
+
+// MARK: Medicare remittance with two patients
+
+let medicare = page([
+    "NORIDIAN HEALTHCARE SOLUTIONS",
+    "MEDICARE REMITTANCE ADVICE",
+    "CHECK/EFT #: 889912345   DATE: 11/10/2026",
+    "PERF PROV  SERV DATE  POS NOS  PROC  MODS  BILLED  ALLOWED  DEDUCT  COINS  GRP/RC-AMT  PROV PD",
+    "NAME DOE, JOHN  MID 1EG4TE5MK73  ACNT 4455661  ICN 0226300123450  ASG Y  MOA MA01",
+    "1234567890 1103 110326 11 1 92134 50  100.00 45.00 0.00 9.00 CO-45 55.00 36.00",
+    "1234567890 1103 110326 11 1 92014     150.00 120.00 0.00 24.00 CO-45 30.00 96.00",
+    "PT RESP 33.00  CARC 85.00  CLAIM TOTALS 250.00 165.00 0.00 33.00 85.00 132.00",
+    "NET 132.00",
+    "NAME ROE, MARY  MID 2FH5UF6NL84  ACNT 4455662  ICN 0226300123451  ASG Y  MOA MA01",
+    "1234567890 1104 110426 11 1 67028 RT  300.00 100.00 0.00 20.00 CO-45 200.00 80.00",
+    "PT RESP 20.00  CARC 200.00  CLAIM TOTALS 300.00 100.00 0.00 20.00 200.00 80.00",
+    "NET 80.00",
+    "TOTALS: # OF CLAIMS 2  CHECK AMT 212.00",
+])
+let medicareText = medicare.map { $0.text }.joined(separator: "\n")
+expect(Classifier.classify(medicareText) == .eob, "Medicare remittance is classified as an EOB")
+let mBlocks = PatientFinder.blocks(in: medicare)
+expect(mBlocks.count == 2, "Medicare: two patients found (got \(mBlocks.count))")
+if mBlocks.count == 2 {
+    expect(mBlocks[0].candidate.last == "DOE" && mBlocks[0].candidate.first == "JOHN", "Medicare: first patient's name")
+    expect(mBlocks[0].candidate.memberID == "1EG4TE5MK73", "Medicare: member ID")
+    expect(mBlocks[0].candidate.accountNumber == "4455661", "Medicare: account number")
+    expect(mBlocks[0].ranges == [4..<9] && mBlocks[1].ranges == [9..<14], "Medicare: each patient's lines")
+    let e = EOBParser.parse(lines: medicare, blocks: mBlocks)
+    expect(e.header.trace == "889912345", "Medicare: check number (got \(e.header.trace ?? "nil"))")
+    expect(e.header.checkDate?.iso == "2026-11-10", "Medicare: check date")
+    expect(e.header.total == money("212.00"), "Medicare: check total")
+    expect(e.header.payer == "Noridian", "Medicare: payer (got \(e.header.payer ?? "nil"))")
+    expect(e.claims.count == 2 && e.claims[0].lines.count == 2 && e.claims[1].lines.count == 1, "Medicare: service lines per claim")
+    if e.claims.count == 2, e.claims[0].lines.count == 2, e.claims[1].lines.count == 1 {
+        let l = e.claims[0].lines[0]
+        expect(l.code == "92134" && l.modifiers == ["50"], "Medicare: code and modifier")
+        expect(l.dos?.iso == "2026-11-03", "Medicare: date of service")
+        expect(l.billed == money("100.00") && l.allowed == money("45.00") && l.coinsurance == money("9.00"), "Medicare: billed / allowed / coinsurance")
+        expect(l.adjustment == money("55.00") && l.paid == money("36.00") && l.mapped, "Medicare: adjustment / paid")
+        expect(l.reasons == ["CO-45"], "Medicare: reason code")
+        expect(e.claims[1].lines[0].modifiers == ["RT"] && e.claims[1].lines[0].paid == money("80.00"), "Medicare: second claim")
+        expect(e.claims[0].patientResp == money("33.00"), "Medicare: patient responsibility")
+        expect(e.claims[0].claimNumber == "0226300123450", "Medicare: claim number")
+        expect(e.sumOfPayments == money("212.00"), "Medicare: payments add up")
+        expect(e.doubts.isEmpty, "Medicare: nothing in doubt (got \(e.doubts))")
+        let note = EOBParser.noteText(header: e.header, claim: e.claims[0], lines: e.claims[0].lines)
+        expect(note.contains("92134-50") && note.contains("PAID 36.00") && !note.uppercased().contains("DOE"), "billing note has codes and amounts and no name")
+    }
+    // John Doe's copy: Mary Roe's lines are blacked out, the shared heading stays.
+    let plan = RedactionPlanner.plan(lines: medicare, blocks: mBlocks, for: 0)
+    expect(plan.pages == [0], "redaction: page kept")
+    expect(plan.redact == Set([9, 10, 11, 12, 13]), "redaction: the other patient's lines are hidden (got \(plan.redact.sorted()))")
+    let plan2 = RedactionPlanner.plan(lines: medicare, blocks: mBlocks, for: 1)
+    expect(plan2.redact == Set([4, 5, 6, 7, 8]), "redaction: and the other way round")
+}
+
+// MARK: a commercial EOB with a column heading
+
+let commercial = page([
+    "Aetna",
+    "Explanation of Benefits",
+    "Payment Date: 10/30/2026    Check Number: 0012345678    Payment Amount: $171.20",
+    "Service Date   Procedure   Billed   Allowed   Deductible   Coinsurance   Paid",
+    "Patient Name: SMITH, ANNA    Member ID: W123456789    Claim Number: E1234567890",
+    "10/12/2026   92134   100.00   60.00   0.00   12.00   48.00",
+    "10/12/2026   92014   150.00   110.00   0.00   22.00   88.00",
+    "Patient Responsibility: $34.00",
+    "Patient Name: JONES, ROBERT    Member ID: W987654321    Claim Number: E1234567891",
+    "10/14/2026   92134   100.00   44.00   0.00   8.80   35.20",
+    "Patient Responsibility: $8.80",
+])
+let cBlocks = PatientFinder.blocks(in: commercial)
+expect(cBlocks.count == 2, "commercial EOB: two patients found (got \(cBlocks.count))")
+if cBlocks.count == 2 {
+    expect(cBlocks[0].candidate.last == "SMITH" && cBlocks[0].candidate.first == "ANNA", "commercial: name")
+    expect(cBlocks[0].candidate.memberID == "W123456789", "commercial: member ID")
+    let e = EOBParser.parse(lines: commercial, blocks: cBlocks)
+    expect(e.header.payer == "Aetna" && e.header.trace == "0012345678", "commercial: payer and check number")
+    expect(e.header.checkDate?.iso == "2026-10-30" && e.header.total == money("171.20"), "commercial: date and total")
+    expect(e.header.method == "CHK", "commercial: paid by check")
+    expect(e.claims[0].lines.count == 2 && e.claims[1].lines.count == 1, "commercial: service lines")
+    if e.claims[0].lines.count == 2 {
+        let l = e.claims[0].lines[1]
+        expect(l.code == "92014" && l.dos?.iso == "2026-10-12", "commercial: code and date")
+        expect(l.billed == money("150.00") && l.allowed == money("110.00") && l.coinsurance == money("22.00") && l.paid == money("88.00") && l.mapped,
+               "commercial: amounts assigned by the column heading")
+    }
+    expect(e.claims[0].patientResp == money("34.00"), "commercial: patient responsibility")
+    expect(e.claims[1].claimNumber == "E1234567891", "commercial: claim number")
+    expect(e.doubts.isEmpty, "commercial: nothing in doubt (got \(e.doubts))")
+}
+
+// An EOB whose lines do not add up to the check must not be trusted.
+var short = commercial
+short[2].text = "Payment Date: 10/30/2026    Check Number: 0012345678    Payment Amount: $999.99"
+let shortEOB = EOBParser.parse(lines: short, blocks: PatientFinder.blocks(in: short))
+expect(!shortEOB.doubts.isEmpty, "an EOB that does not add up is flagged")
+
+// MARK: prior authorization
+
+let authText = [
+    "Aetna Medicare",
+    "Notice of Approval - Prior Authorization",
+    "Patient Name: SMITH, ANNA   DOB: 03/04/1950   Member ID: W123456789",
+    "Authorization Number: A123456789",
+    "Status: Approved",
+    "Effective Dates: 11/01/2026 - 04/30/2027",
+    "Procedure Code: J0178 (aflibercept), CPT 67028",
+    "Units Approved: 6",
+].joined(separator: "\n")
+expect(Classifier.classify(authText) == .priorAuth, "approval letter is classified as a prior authorization")
+let auth = PriorAuthParser.parse(authText)
+expect(auth.authNumber == "A123456789", "prior auth: number (got \(auth.authNumber ?? "nil"))")
+expect(auth.status == "Approved", "prior auth: status")
+expect(auth.startDate?.iso == "2026-11-01" && auth.endDate?.iso == "2027-04-30", "prior auth: dates")
+expect(auth.units == 6 && auth.visits == nil, "prior auth: units (got \(String(describing: auth.units)), visits \(String(describing: auth.visits)))")
+expect(auth.codes == ["J0178", "67028"], "prior auth: codes (got \(auth.codes))")
+expect(auth.payer == "Aetna", "prior auth: payer")
+expect(PriorAuthParser.doubts(auth).isEmpty, "prior auth: nothing in doubt")
+expect(!PriorAuthParser.doubts(PriorAuthParser.parse("Prior authorization request received.")).isEmpty, "prior auth without a number is flagged")
+let authBlocks = PatientFinder.blocks(in: page(authText.components(separatedBy: "\n")))
+expect(authBlocks.count == 1 && authBlocks.first?.candidate.dob?.iso == "1950-03-04", "prior auth: patient and date of birth")
+
+// MARK: other
+
+expect(Classifier.classify("Patient: Doe, John DOB: Jul/21/1952\nThickness Map Change Report OU") == .general, "an imaging report is a general document")
+expect(PatientFinder.blocks(in: page(["Patient ID: ---", "Patient Account Number: 12345"])).isEmpty, "labels that are not names are ignored")
+let merged = LineBuilder.merge([
+    TextLine(page: 0, text: "48.00", rect: CGRect(x: 400, y: 700, width: 40, height: 10)),
+    TextLine(page: 0, text: "10/12/2026", rect: CGRect(x: 36, y: 701, width: 60, height: 10)),
+    TextLine(page: 0, text: "Heading", rect: CGRect(x: 36, y: 740, width: 60, height: 10)),
+])
+expect(merged.count == 2 && merged[0].text == "Heading" && merged[1].text == "10/12/2026  48.00", "pieces on one baseline become one line, top first")
+expect(Resolver.nameMatches(PatientRecord(id: 1, doctor: 2, first: "Maria", last: "Garcia-Lopez", dob: "1944-12-01"),
+                            PatientCandidate(last: "GARCIA", first: "MARIA")), "double surname matches its first part")
+expect(!Resolver.nameMatches(PatientRecord(id: 1, doctor: 2, first: "John", last: "Smith", dob: "1950-03-04"),
+                             PatientCandidate(last: "SMITH", first: "ANNA")), "a different first name does not match")
+// MARK: fax routing
+
+let centers = [
+    FaxRecipient(name: "Barranca Surgery Center", fax: "(949) 555-0101"),
+    FaxRecipient(name: "Newport Bay Surgery Center", fax: "949-555-0102"),
+    FaxRecipient(name: "Newport Bay Surgery Center North", fax: "9495550103"),
+]
+expect(FaxRouter.matches(text: "Surgery to be performed at BARRANCA  SURGERY\nCENTER on 12/01/2026", recipients: centers).map { $0.name }
+       == ["Barranca Surgery Center"], "fax: center found whatever the case, spacing or line breaks")
+expect(FaxRouter.matches(text: "Newport Bay Surgery Center North, Suite 2", recipients: centers).map { $0.name }
+       == ["Newport Bay Surgery Center North"], "fax: the longer of two overlapping names wins")
+expect(FaxRouter.matches(text: "Barranca Surgery Center or Newport Bay Surgery Center", recipients: centers).count == 2,
+       "fax: two centers named means no automatic fax")
+expect(FaxRouter.matches(text: "Some other facility", recipients: centers).isEmpty, "fax: no center named")
+expect(FaxRouter.address(fax: "(949) 555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from a 10-digit number")
+expect(FaxRouter.address(fax: "1-949-555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from an 11-digit number")
+expect(FaxRouter.address(fax: "555-0101", domain: "nextivafax.com") == nil, "a short fax number is refused")
+let pdfBytes = Data("%PDF-1.4 test".utf8)
+let email = String(data: FaxRouter.mime(from: "admin@example.com", to: "19495550101@nextivafax.com", subject: "Surgical Forms",
+                                        pdf: pdfBytes, boundary: "B1"), encoding: .utf8) ?? ""
+expect(email.contains("From: admin@example.com\r\n") && email.contains("To: 19495550101@nextivafax.com\r\n")
+       && email.contains("Subject: Surgical Forms\r\n"), "fax email: sender, recipient, subject")
+expect(email.contains("filename=\"SurgicalForms.pdf\"") && email.contains(pdfBytes.base64EncodedString())
+       && email.hasSuffix("--B1--\r\n"), "fax email: the PDF is attached under a plain file name")
+
+// MARK: insurance cards
+
+let commercialCard = """
+Anthem Blue Cross
+PPO
+Member Name: JORDAN A SAMPLE
+Member ID: XYZ123456789
+Group No: 174062
+Plan: Prudent Buyer PPO
+RxBIN: 610575  RxGRP: WLHA
+Payer ID: 47198
+Office Visit Copay $20
+Member Services 1-800-555-0100
+"""
+expect(Classifier.classify(commercialCard) == .insuranceCard, "card: a commercial card is recognised")
+let cc = CardParser.parse(commercialCard)
+expect(cc.company == "Anthem", "card: company (got \(cc.company))")
+expect(cc.memberID == "XYZ123456789", "card: member ID (got \(cc.memberID))")
+expect(cc.groupNumber == "174062", "card: group number, not the pharmacy group (got \(cc.groupNumber))")
+expect(cc.payerID == "47198", "card: payer ID (got \(cc.payerID))")
+expect(cc.planName == "Prudent Buyer PPO", "card: plan name (got \(cc.planName))")
+expect(cc.memberName == "SAMPLE, JORDAN", "card: member name (got \(cc.memberName))")
+
+let medicareCard = """
+MEDICARE HEALTH INSURANCE
+Name/Nombre
+JORDAN A SAMPLE
+Medicare Number/Número de Medicare
+1EG4-TE5-MK73
+Entitled to/Con derecho a   Coverage starts/Cobertura empieza
+HOSPITAL (PART A)   03-01-2016
+MEDICAL (PART B)    03-01-2016
+"""
+expect(Classifier.classify(medicareCard) == .insuranceCard, "card: a Medicare card is recognised")
+let mc = CardParser.parse(medicareCard)
+expect(mc.company == "Medicare" && mc.memberID == "1EG4-TE5-MK73", "card: Medicare number (got \(mc.company) / \(mc.memberID))")
+expect(mc.memberName == "SAMPLE, JORDAN", "card: name under Name/Nombre (got \(mc.memberName))")
+expect(Classifier.classify("Referral letter. Patient: SAMPLE, JORDAN  DOB: 01/02/1950. Thank you for seeing this patient.") == .general,
+       "card: an ordinary letter is not a card")
+
+let onFileSame: [String: Any] = ["insurance_id_number": "XYZ-123456789", "insurance_plan_type": "PPO",
+                                 "photo_front": "https://example.com/a.jpg", "subscriber_first_name": NSNull()]
+let keep = CardParser.merged(existing: onFileSame, card: cc)
+expect(J.str(keep["insurance_plan_type"]) == "PPO" && keep["photo_front"] == nil && keep["subscriber_first_name"] == nil
+       && J.str(keep["insurance_id_number"]) == "XYZ123456789" && J.str(keep["insurance_group_number"]) == "174062",
+       "card: same ID number keeps what is on file, minus photo links and empty values")
+expect(!CardParser.replaces(existing: onFileSame, card: cc), "card: same ID number is an update, not a replacement")
+let onFileOther: [String: Any] = ["insurance_id_number": "OLD999", "insurance_plan_type": "HMO", "insurance_company": "Old Co"]
+let fresh = CardParser.merged(existing: onFileOther, card: cc)
+expect(fresh["insurance_plan_type"] == nil && J.str(fresh["insurance_company"]) == "Anthem"
+       && (fresh["is_subscriber_the_patient"] as? Bool) == true, "card: a different insurance starts from an empty record")
+expect(CardParser.replaces(existing: onFileOther, card: cc), "card: a different ID number is flagged as a replacement")
+expect(!CardParser.replaces(existing: [:], card: cc), "card: an empty slot is not a replacement")
+expect(InsuranceSlot.allCases.map { $0.field } == ["primary_insurance", "secondary_insurance", "tertiary_insurance"],
+       "card: DrChrono field names for the three insurances")
+
+expect(Rx.badPatterns.isEmpty, "every search pattern compiled (bad: \(Rx.badPatterns))")
+
+print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")
+exit(failures == 0 ? 0 : 1)

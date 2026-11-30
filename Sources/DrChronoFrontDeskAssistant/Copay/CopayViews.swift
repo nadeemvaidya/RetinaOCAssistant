@@ -1,0 +1,527 @@
+import AppKit
+import CopayCore
+import LetterCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum Column {
+    static let icon: CGFloat = 22
+    static let money: CGFloat = 104
+    static let fax: CGFloat = 132
+}
+
+/// Blue for small amounts, through green and yellow, to red for large ones.
+private func heatColor(_ level: Double) -> Color {
+    Color(hue: heatHue(level), saturation: 0.50 + 0.30 * level, brightness: 0.96)
+}
+
+/// A dollar amount on a heat-coloured tile. Nothing owed shows plain.
+struct HeatAmount: View {
+    let amount: Double?
+    let hotAt: Double
+    var strong = false
+
+    var body: some View {
+        let level = amount.flatMap { heatLevel($0, hotAt: hotAt) }
+        Text(amount.map { money($0) } ?? "–")
+            .font(.body.weight(strong ? .semibold : .regular))
+            .monospacedDigit()
+            .foregroundStyle(level == nil ? Color.secondary : Color.black)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(width: Column.money, alignment: .trailing)
+            .background(RoundedRectangle(cornerRadius: 6).fill(level.map { heatColor($0) } ?? Color.clear))
+    }
+}
+
+/// The main window: the day's schedule with each patient's estimate. Each visit has a Fax Letter button
+/// that becomes active once its note is locked; the arrow opens the codes behind the estimate and the
+/// patient's referrers.
+struct ContentView: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var store: CopayStore
+    @EnvironmentObject var letters: LettersModel
+    @EnvironmentObject var filer: FilerModel
+    @Environment(\.openWindow) private var openWindow
+    @State private var expanded: Set<Int> = []
+    @State private var confirmClear = false
+    @State private var showContacts = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !session.signedIn {
+                signInView
+            } else {
+                header
+                Divider()
+                if store.visits.isEmpty {
+                    emptyView
+                } else {
+                    List(store.visits) { visit in
+                        VisitRow(visit: visit, hotAt: store.config.hotAmount, isExpanded: binding(for: visit.id))
+                    }
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                }
+                Divider()
+                footer
+            }
+        }
+        .toolbar { toolbarContent }
+        .onAppear { session.openWindow = { id in openWindow(id: id) } }
+        .task { await store.reload() }
+        .onChange(of: store.date) { _ in Task { await store.reload() } }
+        .sheet(item: $letters.target, onDismiss: { letters.close() }) { target in
+            LetterSheet(target: target).environmentObject(letters)
+        }
+        .sheet(isPresented: $showContacts) {
+            ContactsToEnterSheet().environmentObject(letters)
+        }
+        .alert("History", isPresented: Binding(get: { store.notice != nil },
+                                               set: { if !$0 { store.notice = nil } })) {
+            Button("OK") { store.notice = nil }
+        } message: {
+            Text(store.notice ?? "")
+        }
+        .alert("Clear all saved history?", isPresented: $confirmClear) {
+            Button("Clear", role: .destructive) { store.clearHistory() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Uploaded and downloaded history is removed from this Mac. Nothing changes in drchrono.")
+        }
+    }
+
+    private func binding(for id: Int) -> Binding<Bool> {
+        Binding(get: { expanded.contains(id) },
+                set: { open in
+                    if open { expanded.insert(id) } else { expanded.remove(id) }
+                })
+    }
+
+    private var year: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
+
+    private func chooseHistoryFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a billing export (CSV) with one row per billed code."
+        if panel.runModal() == .OK, let url = panel.url {
+            store.importHistoryFile(url)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if session.signedIn {
+                DatePicker("Date", selection: $store.date, displayedComponents: .date)
+                    .labelsHidden()
+                    .help("Schedule date")
+                Menu {
+                    Button("Upload History File…") { chooseHistoryFile() }
+                    Divider()
+                    if store.canResumeDownload {
+                        Text("A download was interrupted. Choose the same one again to resume.")
+                    }
+                    Button("Download \(String(year)) from drchrono") {
+                        Task { await store.downloadHistory(fromYear: year) }
+                    }
+                    Button("Download \(String(year - 1)) and \(String(year)) from drchrono") {
+                        Task { await store.downloadHistory(fromYear: year - 1) }
+                    }
+                    Divider()
+                    Text("\(store.historyCount) past codes on file")
+                    Button("Clear History…") { confirmClear = true }
+                } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(store.loading)
+                .help("Upload or download the past claims that estimates are based on")
+                Toggle("Auto-refresh", isOn: $store.autoRefresh)
+                    .toggleStyle(.switch)
+                    .help("Reload today's schedule every five minutes so codes update as notes are locked")
+                Button {
+                    Task { await store.reload() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(store.loading)
+                .help("Reload the schedule from drchrono")
+                if !letters.toEnter.isEmpty {
+                    Button {
+                        showContacts = true
+                    } label: {
+                        Label("To enter in DrChrono (\(letters.toEnter.count))", systemImage: "person.crop.rectangle.stack")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .help("New referrer contacts to copy into DrChrono")
+                }
+            }
+            // The chart filing part stays out of the way until a PDF lands in its watched folder.
+            if filer.active || filer.waiting > 0 {
+                Button {
+                    openWindow(id: "filer")
+                } label: {
+                    Label(filer.waiting > 0 ? "Chart Filer (\(filer.waiting))" : "Chart Filer", systemImage: "doc.text.magnifyingglass")
+                }
+                .labelStyle(.titleAndIcon)
+                .help("PDFs from the watched folder: " + filer.status)
+            }
+            Button {
+                openWindow(id: "settings")
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .help("Settings")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text("Patient").frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Column.icon + 32)
+            Text("Letter").frame(width: Column.fax, alignment: .center)
+            Text("Prior balance").frame(width: Column.money, alignment: .trailing)
+            Text("Today").frame(width: Column.money, alignment: .trailing)
+            Text("Total").frame(width: Column.money, alignment: .trailing)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if store.loading { ProgressView().controlSize(.small) }
+            if let error = store.errorText {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            } else {
+                Text(store.busyText ?? (store.loading ? "Loading from drchrono…" : store.status))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            heatLegend
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private var heatLegend: some View {
+        HStack(spacing: 6) {
+            Text("$0").foregroundStyle(.secondary)
+            LinearGradient(colors: stride(from: 0.0, through: 1.0, by: 0.125).map { heatColor($0) },
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(width: 110, height: 10)
+                .clipShape(Capsule())
+            Text(money(store.config.hotAmount) + "+").foregroundStyle(.secondary)
+        }
+        .font(.caption)
+        .help("Colour scale for the amount columns. Change the top of the scale in Settings.")
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 8) {
+            Spacer()
+            if store.loading {
+                ProgressView()
+            } else {
+                Image(systemName: "calendar").font(.largeTitle).foregroundStyle(.secondary)
+                Text("No visits on the schedule for this date").foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var signInView: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Text("DrChrono Front Desk Assistant").font(.largeTitle.weight(.semibold))
+            Text(session.hasSecret
+                 ? "Sign in to DrChrono to load today's schedule."
+                 : "Enter your DrChrono API client ID and secret in Settings (⌘,), then sign in.")
+                .foregroundStyle(.secondary)
+            if session.hasSecret && !session.clientID.isEmpty {
+                Button("Sign In with DrChrono") { Task { await session.signIn(secret: "") } }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(session.signingIn)
+            }
+            Button("Open Settings") { openWindow(id: "settings") }
+            if !session.signInMessage.isEmpty {
+                Text(session.signInMessage).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+            }
+            if let error = store.errorText {
+                Text(error).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal, 40)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct VisitRow: View {
+    @EnvironmentObject var store: CopayStore
+    @EnvironmentObject var letters: LettersModel
+    let visit: CopayVisit
+    let hotAt: Double
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            detail
+        } label: {
+            summary
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var summary: some View {
+        HStack(alignment: .center, spacing: 12) {
+            statusIcon.frame(width: Column.icon)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(visit.patient).font(.body.weight(.medium)).lineLimit(1)
+                    if !visit.unestimated.isEmpty {
+                        Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+                            .help("No history to estimate \(visit.unestimated.joined(separator: ", ")). Today's amount leaves them out.")
+                    }
+                }
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            faxButton.frame(width: Column.fax)
+            HeatAmount(amount: visit.priorBalance, hotAt: hotAt)
+                .help(visit.priorBalance == nil ? "The balance could not be loaded"
+                      : "Patient balance on earlier visits")
+            HeatAmount(amount: visit.today, hotAt: hotAt)
+                .help(todayHelp)
+            HeatAmount(amount: visit.total, hotAt: hotAt, strong: true)
+                .help("Prior balance plus today's estimate")
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Opens the visit's letter. Active once the note is locked; nothing is faxed until the letter has
+    /// been looked at and Fax is clicked there.
+    private var faxButton: some View {
+        let state = visit.kind == .unlocked ? LetterState.ready : letters.state(appointment: visit.id)
+        let title: String
+        let icon: String
+        switch state {
+        case .sent:
+            title = "Faxed"
+            icon = "checkmark.circle.fill"
+        case .check:
+            title = "Check Sent"
+            icon = "exclamationmark.triangle.fill"
+        case .ready, .skipped:
+            title = "Fax Letter"
+            icon = "envelope"
+        }
+        return Button {
+            letters.open(appointment: visit.id, patientID: visit.patientID, patientName: visit.patient)
+        } label: {
+            Label(title, systemImage: icon)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(state == .sent ? Color.green : state == .check ? Color.orange : Color.accentColor)
+        .disabled(visit.kind == .unlocked)
+        .help(visit.kind == .unlocked ? "Available once the note is locked in DrChrono"
+              : state == .sent ? "The letter for this visit was faxed. Click to see who it went to."
+              : state == .check ? "Gmail did not answer for a recipient. Click to see what to check."
+              : "Review this visit's letter and fax it to the patient's referrers")
+    }
+
+    private var subtitle: String {
+        var parts = [visit.time, visit.insurer]
+        if !visit.visitType.isEmpty { parts.append(visit.visitType) }
+        return parts.filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    }
+
+    private var todayHelp: String {
+        switch visit.kind {
+        case .unlocked: return "Estimate from the codes this visit usually carries. Updates when the note is locked."
+        case .locked, .billed: return "Estimate from the codes on the locked visit"
+        }
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        switch visit.kind {
+        case .locked:
+            Image(systemName: "lock.fill").foregroundStyle(.secondary).help("Note locked: using the codes billed")
+        case .unlocked:
+            Image(systemName: "lock.open").foregroundStyle(.orange).help("Note not locked: using typical codes")
+        case .billed:
+            Image(systemName: "arrow.right.circle.fill").foregroundStyle(.green).help(visit.billingStatus)
+        }
+    }
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            codes
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Referrers").font(.headline)
+                ReferrersList(patientID: visit.patientID)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.leading, 4)
+    }
+
+    private var codes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Codes").font(.headline)
+            if visit.lines.isEmpty {
+                Text(visit.kind == .unlocked
+                     ? "No codes yet, and no history for this kind of visit to predict them. Upload or download history from the History menu."
+                     : "No codes are on this visit.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                    GridRow {
+                        Text("")
+                        Text("Code")
+                        Text("Copay").gridColumnAlignment(.trailing)
+                        Text("Deductible").gridColumnAlignment(.trailing)
+                        Text("Coinsurance").gridColumnAlignment(.trailing)
+                        Text("Unlabelled").gridColumnAlignment(.trailing)
+                            .help("Owed by the patient, but the insurer's label has not been loaded")
+                        Text("Estimate").gridColumnAlignment(.trailing)
+                        Text("Based on")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    ForEach(visit.lines) { line in
+                        lineRow(line)
+                    }
+                }
+                Text(visit.kind == .unlocked
+                     ? "The note is not locked. Codes marked usual or last visit are predictions and are replaced by the billed codes once it is locked."
+                     : "These are the codes on the locked visit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func part(_ value: Double, _ line: CodeLine) -> some View {
+        Text(value > 0.004 ? money(value) : "–")
+            .strikethrough(line.excluded)
+            .monospacedDigit()
+            .foregroundStyle(line.excluded || value <= 0.004 ? Color.secondary : Color.primary)
+    }
+
+    @ViewBuilder
+    private func lineRow(_ line: CodeLine) -> some View {
+        GridRow {
+            Button {
+                store.toggleExcluded(visit: visit.id, line: line.id)
+            } label: {
+                Image(systemName: line.excluded ? "arrow.counterclockwise" : "xmark")
+                    .font(.caption.weight(.bold))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.borderless)
+            .help(line.excluded ? "Put this code back in the estimate" : "Leave this code out of the estimate")
+
+            Text(line.label)
+                .strikethrough(line.excluded)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(line.excluded ? Color.secondary : Color.primary)
+            part(line.estimate.copay, line)
+            part(line.estimate.deductible, line)
+            part(line.estimate.coinsurance, line)
+            part(line.estimate.unlabelled, line)
+            Text(line.estimate.basis == .none ? "?" : money(line.estimate.total))
+                .strikethrough(line.excluded)
+                .font(.body.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(line.excluded ? Color.secondary
+                                 : line.estimate.basis == .none ? Color.orange : Color.primary)
+            Text(basisText(line))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func basisText(_ line: CodeLine) -> String {
+        let why: String
+        switch line.estimate.basis {
+        case .patient(let date, let lastYear):
+            why = "This patient, \(shortDate(date))" + (lastYear ? " (last year)" : "")
+        case .peers(let count, let lastYear):
+            why = "Same insurance, median of \(count)" + (lastYear ? " (last year)" : "")
+        case .none:
+            why = "No history for this code"
+        }
+        switch line.source {
+        case .billed: return why
+        case .entered: return why + "  ·  entered, not locked"
+        case .lastVisit(let date): return why + "  ·  code from last visit \(shortDate(date))"
+        case .typical(let percent, let visits):
+            return why + "  ·  usual code (\(percent)% of \(visits) visits)"
+        }
+    }
+
+    /// "2026-03-14" -> "3/14/26"
+    private func shortDate(_ day: String) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return day }
+        return "\(parts[1])/\(parts[2])/\(String(format: "%02d", parts[0] % 100))"
+    }
+}
+
+/// Settings for the estimates (the Copay tab of the Settings window).
+struct CopaySettingsTab: View {
+    @EnvironmentObject var store: CopayStore
+    @State private var hotAmount = ""
+    @State private var ignoredCodes = ""
+
+    var body: some View {
+        Form {
+            Section("Colours") {
+                TextField("Hottest colour at ($)", text: $hotAmount)
+                Text("Amounts run from blue (small) to red at this amount or more.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Codes") {
+                TextField("Codes to leave out", text: $ignoredCodes)
+                Text("Separate with commas. These never count toward an estimate.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Text("History (the past claims the estimates rest on) is uploaded or downloaded from the History menu in the main window's toolbar. This part only reads from DrChrono.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Save") { save() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            hotAmount = String(Int(store.config.hotAmount))
+            ignoredCodes = store.config.ignoredCodes.joined(separator: ", ")
+        }
+    }
+
+    private func save() {
+        let amount = hotAmount.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
+        if let value = Double(amount), value > 0 { store.config.hotAmount = value }
+        store.config.ignoredCodes = ignoredCodes.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
+        store.saveConfig()
+        Task { await store.reload() }
+    }
+}

@@ -1,0 +1,108 @@
+import ChartFilerCore
+import SwiftUI
+
+/// Settings for chart filing (the Chart Filer tab of the Settings window).
+struct FilerSettingsTab: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var model: FilerModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                GroupBox("Folder") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(model.cfg.watchFolder.isEmpty ? "No folder chosen" : model.cfg.watchFolder)
+                                .textSelection(.enabled)
+                            Spacer()
+                            Button("Choose...") { model.chooseFolder() }.disabled(model.watching)
+                        }
+                        Text("This Mac's own folder. Every PDF saved here is filed in the patient's chart. The Chart Filer window stays closed until a PDF arrives.")
+                            .font(.caption).foregroundColor(.secondary)
+                        HStack {
+                            if model.watching {
+                                Button("Stop Watching") { model.stop() }
+                            } else {
+                                Button("Start Watching") { model.start() }
+                                    .disabled(model.cfg.watchFolder.isEmpty || !session.signedIn)
+                            }
+                            Text(model.status).font(.caption).foregroundColor(.secondary)
+                        }
+                        Text("Folders can be changed while watching is stopped.")
+                            .font(.caption).foregroundColor(.secondary)
+                        Divider()
+                        HStack {
+                            Text("Shared folder:")
+                            Text(model.cfg.sharedFolder.isEmpty ? "none" : model.cfg.sharedFolder).textSelection(.enabled)
+                            Spacer()
+                            if !model.cfg.sharedFolder.isEmpty {
+                                Button("Clear") { model.cfg.sharedFolder = "" }.disabled(model.watching)
+                            }
+                            Button("Choose...") { model.chooseSharedFolder() }.disabled(model.watching)
+                        }
+                        Text("Optional, for two Macs: choose the same shared folder on both. Filed PDFs go to \"Filed Successfully\" in it and PDFs that could not be filed go to \"Not Filed\" in it. Without one, filed PDFs go to \"Filed Successfully\" inside the folder above and unfiled PDFs stay where they were saved.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+
+                GroupBox("Fax folder (surgery centers)") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(model.cfg.faxFolder.isEmpty ? "No fax folder chosen" : model.cfg.faxFolder)
+                                .textSelection(.enabled)
+                            Spacer()
+                            if !model.cfg.faxFolder.isEmpty {
+                                Button("Clear") { model.cfg.faxFolder = "" }.disabled(model.watching)
+                            }
+                            Button("Choose...") { model.chooseFaxFolder() }.disabled(model.watching)
+                        }
+                        Text("A PDF saved here is faxed to the surgery center whose name is printed in it, and filed in the chart as well. If no listed center (or more than one) is named, it is filed but not faxed, and you are told.")
+                            .font(.caption).foregroundColor(.secondary)
+                        ForEach($model.cfg.faxRecipients) { $r in
+                            HStack {
+                                TextField("Name as printed on the forms", text: $r.name)
+                                TextField("Fax number", text: $r.fax).frame(width: 150)
+                                Text(FaxRouter.address(fax: r.fax, domain: model.cfg.faxDomain) ?? "not a 10-digit number")
+                                    .font(.caption).foregroundColor(.secondary).frame(width: 220, alignment: .leading)
+                                Button("Remove") { model.cfg.faxRecipients.removeAll { $0.id == r.id } }
+                            }
+                        }
+                        Button("Add a surgery center") { model.cfg.faxRecipients.append(FaxRecipient()) }
+                        HStack {
+                            Text("Email subject")
+                            TextField("subject", text: $model.cfg.faxSubject).frame(width: 220)
+                        }
+                        Text("Faxes are sent from \(model.cfg.faxFrom) through the Google account on the Sign-In tab. In test mode they go to the test fax number there instead, or are only simulated when it is blank.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+
+                GroupBox("Safety") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Test mode: write to DrChrono only for the test patient, and simulate everything else", isOn: $model.cfg.testMode)
+                        HStack {
+                            Text("Test patient's DrChrono ID")
+                            TextField("ID", value: $model.cfg.testPatientID, format: IntegerFormatStyle<Int>().grouping(.never))
+                                .frame(width: 140)
+                        }
+                        Toggle("Create a DrChrono task for every EOB and prior authorization that is filed", isOn: $model.cfg.createTasks)
+                        HStack {
+                            Text("Assign the tasks to the DrChrono user group")
+                            TextField("Front Office", text: $model.cfg.taskGroupName).frame(width: 200)
+                        }
+                        Toggle("Open Front Desk Assistant when I log in to this Mac", isOn: Binding(
+                            get: { model.launchAtLogin },
+                            set: { model.setLaunchAtLogin($0) }))
+                        Text("The folder is watched only while the app is open. Closing its windows leaves it running in the menu bar.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+            }
+            .padding(8)
+        }
+        .onChange(of: model.cfg) { _ in model.saveConfig() }
+    }
+}

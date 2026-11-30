@@ -1,0 +1,532 @@
+import AppKit
+import ChartFilerCore
+import Foundation
+#if canImport(Combine)
+import Combine
+#endif
+import ServiceManagement
+
+/// One result of a payer search, to pick a payer ID from.
+struct PayerChoice: Identifiable {
+    let id = UUID()
+    let name: String
+    let payerID: String
+}
+
+struct LogLine: Identifiable {
+    let id = UUID()
+    let time: Date
+    let kind: LogKind
+    let text: String
+}
+
+/// Chart filing: every PDF saved into the watched folder is read and filed in the patient's chart.
+/// This part works in the background and shows itself only when a PDF arrives.
+@MainActor
+final class FilerModel: ObservableObject {
+    @Published var cfg: Config
+    @Published var logLines: [LogLine] = []
+    @Published var reviews: [ReviewItem] = []
+    @Published var auths: [AuthItem] = []
+    @Published var cards: [CardItem] = []
+    @Published var status = "Not watching"
+    @Published var watching = false
+    /// true once a PDF has been picked up since the app was opened.
+    @Published var active = false
+    @Published var checkResults: [String] = []
+    @Published var launchAtLogin: Bool
+
+    let session: Session
+    private let api: DrChrono
+    private let mail: GoogleMail
+    private let store: LocalStore
+    private var pipeline: Pipeline!
+    private var loop: Task<Void, Never>?
+    private var pending: [(staged: URL, name: String, fax: Bool)] = []
+    private var sizes: [String: Int] = [:]
+    /// Files left in the watched folder for manual filing (path -> size and save time), so they are not picked up again.
+    private var skipped: [String: String] = [:]
+    private var seenThisLook = Set<String>()
+
+    init(session: Session) {
+        self.session = session
+        let store = LocalStore(url: AppPaths.store)
+        self.api = DrChrono(tokens: session.tokens)
+        self.mail = session.mail
+        self.store = store
+        var cfg = Config.load(from: AppPaths.config)
+        FilerModel.apply(session.shared, to: &cfg)
+        self.cfg = cfg
+        self.launchAtLogin = SMAppService.mainApp.status == .enabled
+        self.reviews = store.reviews
+        self.auths = store.auths
+        self.cards = store.cards
+        self.pipeline = Pipeline(api: api, mail: mail, store: store) { [weak self] kind, text in
+            Task { @MainActor in self?.append(kind, text) }
+        }
+        session.onSharedChange.append { [weak self] shared in
+            guard let self = self else { return }
+            var cfg = self.cfg
+            FilerModel.apply(shared, to: &cfg)
+            if cfg != self.cfg {
+                self.cfg = cfg
+                self.saveConfig()
+            }
+        }
+        // Signed in (at launch or just now): start watching straight away when a folder is chosen.
+        session.onSignedIn.append { [weak self] in
+            guard let self = self else { return }
+            if !self.cfg.watchFolder.isEmpty { self.start() }
+        }
+    }
+
+    /// The sign-in ports and the fax sender are entered once for the whole app.
+    private static func apply(_ shared: SharedSettings, to cfg: inout Config) {
+        cfg.redirectPort = shared.redirectPort
+        cfg.googlePort = shared.googlePort
+        cfg.faxFrom = shared.faxFrom
+        cfg.faxFromIsAlias = shared.faxFromIsAlias
+        cfg.faxDomain = shared.faxDomain
+        cfg.faxTestNumber = shared.faxTestNumber
+    }
+
+    private var signedIn: Bool { session.signedIn }
+
+    /// How many things are waiting for a person: PDFs not filed, prior authorizations to type in, and
+    /// insurance cards to confirm.
+    var waiting: Int {
+        reviews.filter { !$0.resolved }.count + auths.filter { !$0.entered }.count + cards.filter { !$0.done }.count
+    }
+
+    /// A PDF arrived: bring the Chart Filer window up.
+    private func activate() {
+        active = true
+        session.openWindow?("filer")
+        NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    // MARK: log
+
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f
+    }()
+
+    /// The log holds file references, DrChrono IDs, codes, amounts and statuses - never names,
+    /// dates of birth, insurance IDs, file names or anything DrChrono sent back.
+    func append(_ kind: LogKind, _ text: String) {
+        logLines.append(LogLine(time: Date(), kind: kind, text: text))
+        if logLines.count > 2000 { logLines.removeFirst(logLines.count - 2000) }
+        let line = "\(ISO8601DateFormatter().string(from: Date())) [\(kind.rawValue)] \(text)\n"
+        let url = AppPaths.log
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 5_000_000 {
+            let old = url.deletingLastPathComponent().appendingPathComponent("activity.old.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: url, to: old)
+        }
+        if let h = try? FileHandle(forWritingTo: url) {
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: Data(line.utf8))
+            try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
+        }
+        if kind == .review { NSApp.requestUserAttention(.informationalRequest) }
+    }
+
+    func refreshLists() {
+        reviews = store.reviews
+        auths = store.auths
+        cards = store.cards
+    }
+
+    func saveConfig() { cfg.save(to: AppPaths.config) }
+
+    // MARK: watching
+
+    func start() {
+        guard !watching else { return }
+        guard Self.isFolder(cfg.watchFolder) else {
+            status = "Choose the folder to watch in Settings"
+            return
+        }
+        saveConfig()
+        watching = true
+        append(.info, "Watching started" + (cfg.testMode ? " in TEST MODE" : ""))
+        if !cfg.faxFolder.isEmpty && faxFolderInUse == nil {
+            append(.error, "The fax folder is not being watched: it is missing, or it is the same folder as the main one")
+        }
+        if !cfg.sharedFolder.isEmpty && !Self.isFolder(cfg.sharedFolder) {
+            append(.error, "The shared folder cannot be reached; filed PDFs stay with this Mac's folders until it can")
+        }
+        loop = Task { [weak self] in await self?.runLoop() }
+    }
+
+    func stop() {
+        guard watching else { return }
+        watching = false
+        loop?.cancel()
+        loop = nil
+        status = "Stopped"
+        append(.info, "Watching stopped")
+    }
+
+    /// One look at the watched folders; anything new brings the Chart Filer window up.
+    private func look() {
+        let fresh = stageAll()
+        guard !fresh.isEmpty else { return }
+        pending += fresh
+        activate()
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return !path.isEmpty && FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// The fax folder is used only when it is a real folder and not the same as the main one.
+    private var faxFolderInUse: String? {
+        let f = cfg.faxFolder
+        guard Self.isFolder(f), URL(fileURLWithPath: f).standardizedFileURL != URL(fileURLWithPath: cfg.watchFolder).standardizedFileURL else { return nil }
+        return f
+    }
+
+    private func root(fax: Bool) -> URL {
+        URL(fileURLWithPath: fax ? (faxFolderInUse ?? cfg.watchFolder) : cfg.watchFolder)
+    }
+
+    /// Files left in Processing by an earlier run (closed mid-upload, or waiting on a sign-in).
+    private func leftovers() -> [(staged: URL, name: String, fax: Bool)] {
+        let fm = FileManager.default
+        let items = (try? fm.contentsOfDirectory(at: AppPaths.processing, includingPropertiesForKeys: nil)) ?? []
+        var out: [(staged: URL, name: String, fax: Bool)] = []
+        for u in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = u.lastPathComponent
+            if let r = name.range(of: "__") {
+                out.append((u, String(name[r.upperBound...]), name[..<r.lowerBound].hasSuffix("-fax")))
+            } else if name.hasSuffix(".pdf") {
+                try? fm.removeItem(at: u)       // a half-made redacted copy; it is made again
+            }
+        }
+        return out
+    }
+
+    /// A PDF is picked up once its size has stopped changing between two looks (3 s apart), and is
+    /// moved at once into this Mac's Processing folder under a unique name, so a later save cannot overwrite it.
+    private func stageNew(in folder: URL, fax: Bool) -> [(staged: URL, name: String, fax: Bool)] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]
+        guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
+                                                      options: [.skipsHiddenFiles]) else { return [] }
+        var staged: [(staged: URL, name: String, fax: Bool)] = []
+        for u in items where u.pathExtension.lowercased() == "pdf" {
+            guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
+                  let size = v.fileSize, size > 0 else { continue }
+            seenThisLook.insert(u.path)
+            if sizes[u.path] == size {
+                // A file that could not be filed and stayed in this folder is recognised by its contents
+                // and left alone until someone presses "Try again" or takes it away.
+                let signature = "\(size)|\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+                if skipped[u.path] == signature { continue }
+                if let data = try? Data(contentsOf: u), store.done("\(Pipeline.sha(data))|unsuccessful") != nil {
+                    skipped[u.path] = signature
+                    continue
+                }
+                let unique = "\(Self.stamp.string(from: Date()))-\(UUID().uuidString.prefix(6))\(fax ? "-fax" : "")"
+                let dest = AppPaths.processing.appendingPathComponent("\(unique)__\(u.lastPathComponent)")
+                if (try? fm.moveItem(at: u, to: dest)) != nil {
+                    staged.append((dest, u.lastPathComponent, fax))
+                    sizes[u.path] = nil
+                }
+            } else {
+                sizes[u.path] = size
+            }
+        }
+        return staged
+    }
+
+    /// One look at both folders.
+    private func stageAll() -> [(staged: URL, name: String, fax: Bool)] {
+        seenThisLook = []
+        var out = stageNew(in: root(fax: false), fax: false)
+        if let f = faxFolderInUse { out += stageNew(in: URL(fileURLWithPath: f), fax: true) }
+        sizes = sizes.filter { seenThisLook.contains($0.key) }
+        skipped = skipped.filter { seenThisLook.contains($0.key) }
+        return out
+    }
+
+    private func runLoop() async {
+        pending = leftovers()
+        if !pending.isEmpty {
+            append(.info, "\(pending.count) file(s) left from last time will be finished first")
+            activate()
+        }
+        while watching && !Task.isCancelled {
+            look()
+            if let next = pending.first {
+                status = "Working - \(pending.count) file(s) waiting"
+                let wait = await runOne(next.staged, next.name, fax: next.fax)
+                if wait == 0 {
+                    if !pending.isEmpty { pending.removeFirst() }
+                } else {
+                    // Keep picking up new files while waiting, so nothing sits in the watched folders.
+                    var left = wait
+                    while left > 0 && watching && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        left -= 3
+                        look()
+                    }
+                }
+            } else {
+                status = cfg.testMode ? "Watching (TEST MODE)" : "Watching"
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    /// Returns 0 when the file is finished with, otherwise the number of seconds to wait before trying it again.
+    private func runOne(_ staged: URL, _ name: String, fax: Bool) async -> Int {
+        let folders = Folders(root: root(fax: fax), sharedPath: cfg.sharedFolder)
+        guard FileManager.default.fileExists(atPath: staged.path) else { return 0 }
+        guard signedIn else {
+            status = "Paused - sign in to DrChrono in Settings"
+            return 6
+        }
+        do {
+            let outcome = try await pipeline.process(staged: staged, originalName: name, cfg: cfg,
+                                                     root: folders.root, isFax: fax)
+            refreshLists()
+            if outcome.cards > 0 {
+                Notifier.post(title: "An insurance card is waiting",
+                              body: "Open Chart Filer to confirm it before it is saved to the chart.")
+            }
+            if outcome.unfaxed > 0 {
+                Notifier.post(title: "A PDF was not faxed",
+                              body: "Open Chart Filer to see why, then fax it by hand.")
+            }
+            if outcome.unfiled > 0 {
+                Notifier.post(title: "A PDF could not be filed",
+                              body: folders.notFiled == nil
+                                ? "It is still in the watched folder. Open Chart Filer to see why, then upload and process it by hand."
+                                : "It was moved to the Not Filed folder. Open Chart Filer to see why, then upload and process it by hand.")
+            } else if outcome.attention > 0 {
+                Notifier.post(title: "A filed PDF needs attention",
+                              body: "It is in the chart, but its DrChrono task could not be created. Open Chart Filer for details.")
+            }
+            return 0
+        } catch let e as DCError {
+            switch e {
+            case .authRequired(let m):
+                // Waiting does not fix a lost sign-in: stop calling DrChrono until a person signs in again.
+                session.authLost(m)
+                append(.error, "Paused: \(m)")
+                NSApp.requestUserAttention(.criticalRequest)
+                return 6
+            case .rateLimited(let seconds):
+                append(.info, "DrChrono's call limit was reached; waiting \(max(60, seconds)) s")
+                status = "Waiting for DrChrono's call limit to reset"
+                return max(60, seconds)
+            case .network:
+                append(.info, "\(e) - trying again in a minute")
+                status = "Waiting for the network"
+                return 60
+            default:
+                return setAside(staged, name, folders, fax, "\(e)")
+            }
+        } catch {
+            return setAside(staged, name, folders, fax, "unexpected problem (\(type(of: error)))")
+        }
+    }
+
+    private func setAside(_ staged: URL, _ name: String, _ folders: Folders, _ fax: Bool, _ reason: String) -> Int {
+        // To the shared Not Filed folder (or back where it was saved), marked so it is not picked up again by itself.
+        let sha = (try? Data(contentsOf: staged)).map { Pipeline.sha($0) }
+        let dest = Folders.move(staged, to: folders.notFiled ?? folders.root, as: name) ?? staged
+        if let s = sha { store.markDone("\(s)|unsuccessful", "1") }
+        store.add(ReviewItem(filePath: dest.path, originalName: name, kind: "Document", reason: reason,
+                             patientID: nil, taskID: nil, sha: sha, unfiled: true, fromFax: fax))
+        append(.review, "A file was NOT filed - \(reason)")
+        refreshLists()
+        Notifier.post(title: "A PDF could not be filed",
+                      body: "Open Chart Filer to see why, then upload and process it by hand.")
+        return 0
+    }
+
+    // MARK: insurance cards
+
+    /// What DrChrono has in one insurance slot, in words for the person deciding where to save a card.
+    func onFile(patientID: Int, slot: InsuranceSlot, card: InsuranceCard) async -> String {
+        do {
+            let found = try await api.insurance(patient: patientID, slot: slot)
+            let who = "\(J.str(found.patient["last_name"])), \(J.str(found.patient["first_name"]))"
+            let id = J.str(found.current["insurance_id_number"])
+            if id.isEmpty { return "\(who): nothing is on file as \(slot.rawValue) insurance." }
+            let company = J.str(found.current["insurance_company"])
+            let tail = String(id.suffix(4))
+            return "\(who): \(slot.rawValue) insurance on file is \(company.isEmpty ? "(no company name)" : company), ID ending \(tail). "
+                + (CardParser.replaces(existing: found.current, card: card)
+                    ? "Saving will REPLACE it with this card."
+                    : "Same ID number: saving updates it.")
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func lookupPayers(_ term: String) async -> [PayerChoice] {
+        let t = term.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return [] }
+        let found = (try? await api.payers(term: t)) ?? []
+        return found.prefix(12).map { PayerChoice(name: $0.name, payerID: $0.id) }
+    }
+
+    /// Returns what to tell the person: empty when it simply worked.
+    func saveCard(_ item: CardItem, card: InsuranceCard, patientID: Int, slot: InsuranceSlot, attachImages: Bool) async -> String {
+        do {
+            let result = try await pipeline.saveCard(item, card: card, patientID: patientID, slot: slot,
+                                                     attachImages: attachImages, cfg: cfg)
+            refreshLists()
+            return result.note
+        } catch let e as DCError {
+            if case .authRequired(let m) = e { session.authLost(m) }
+            let detail = e.detail
+            return "Not saved: \(e)" + (detail.isEmpty ? "" : " (\(detail))")
+        } catch {
+            return "Not saved: unexpected problem."
+        }
+    }
+
+    /// Takes a card off the list without writing anything. The PDF stays where it is.
+    func discardCard(_ item: CardItem) {
+        var out = item
+        out.done = true
+        store.update(out)
+        refreshLists()
+    }
+
+    // MARK: checks before relying on a call
+
+    /// Read-only calls, one per kind of thing the app uses. Only the status of each answer is shown.
+    func runAPICheck() async {
+        checkResults = ["Checking..."]
+        let today = SimpleDate(Date()).iso
+        var checks: [(String, String, [(String, String)])] = [
+            ("Signed-in user", "/api/users/current", []),
+            ("Patients", "/api/patients", [("page_size", "1")]),
+            ("Appointments", "/api/appointments", [("date", today), ("verbose", "true"), ("page_size", "1")]),
+            ("Visit types", "/api/appointment_profiles", [("page_size", "1")]),
+            ("Billing lines", "/api/line_items", [("since", today), ("page_size", "1")]),
+            ("Note fields", "/api/clinical_note_field_types", [("page_size", "1")]),
+            ("Note values", "/api/clinical_note_field_values", [("since", today), ("page_size", "1")]),
+            ("Doctors", "/api/doctors", [("page_size", "1")]),
+            ("Offices", "/api/offices", [("page_size", "1")]),
+            ("EOB records", "/api/eobs", [("page_size", "1")]),
+            ("Task statuses", "/api/task_statuses", [("page_size", "1")]),
+        ]
+        var notes: [String] = []
+        if let t = cfg.testPatientID {
+            checks.append(("Documents (test patient)", "/api/documents", [("patient", String(t)), ("since", "1900-01-01"), ("page_size", "1")]))
+            checks.append(("Authorizations (test patient)", "/api/patient_authorizations", [("patient", String(t)), ("page_size", "1")]))
+            let visits = (try? await api.getAll("/api/appointments", query: [("patient", String(t)), ("since", "1900-01-01"), ("page_size", "5")], maxPages: 1)) ?? []
+            if let appt = visits.compactMap({ J.int($0["id"]) }).first {
+                checks.append(("Billing notes (test patient's visit)", "/api/claim_billing_notes", [("appointment", String(appt)), ("page_size", "1")]))
+            } else {
+                notes.append("Billing notes: not checked - the test patient has no appointment.")
+            }
+        } else {
+            notes.append("Set a test patient ID to also check documents, authorizations and billing notes.")
+        }
+        var out: [String] = []
+        for c in checks {
+            let answer = await api.probe(c.1, query: c.2)
+            out.append("\(c.0)  (GET \(c.1)):  \(answer)")
+        }
+        if let email = await mail.signedInEmail() {
+            out.append("Google: signed in as \(email)")
+        } else {
+            out.append("Google: not signed in (needed only for faxing)")
+        }
+        checkResults = out + notes
+    }
+
+    // MARK: small actions for the views
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Watch this folder"
+        if panel.runModal() == .OK, let url = panel.url {
+            cfg.watchFolder = url.path
+            saveConfig()
+            if signedIn { start() }
+        }
+    }
+
+    private func pickFolder(_ prompt: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = prompt
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    func chooseFaxFolder() {
+        if let p = pickFolder("Fax from this folder") { cfg.faxFolder = p; saveConfig() }
+    }
+
+    func chooseSharedFolder() {
+        if let p = pickFolder("Use this shared folder") { cfg.sharedFolder = p; saveConfig() }
+    }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            append(.error, "'Open at login' could not be changed: \(error.localizedDescription)")
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func open(_ path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+
+    func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+
+    func openFiledFolder() {
+        guard !cfg.watchFolder.isEmpty else { return }
+        let folders = Folders(root: URL(fileURLWithPath: cfg.watchFolder), sharedPath: cfg.sharedFolder)
+        folders.ensure()
+        NSWorkspace.shared.open(folders.filed)
+    }
+
+    /// Lets a file that was left for manual filing be processed once more (it is picked up within seconds
+    /// if it is still in the watched folder). Steps that already succeeded are not repeated.
+    func tryAgain(_ item: ReviewItem) {
+        if let sha = item.sha { store.clear("\(sha)|unsuccessful") }
+        skipped.removeAll()
+        // A PDF waiting in the shared Not Filed folder is put back into the folder it was saved in.
+        let home = root(fax: item.fromFax == true)
+        let file = URL(fileURLWithPath: item.filePath)
+        if file.deletingLastPathComponent().standardizedFileURL != home.standardizedFileURL,
+           FileManager.default.fileExists(atPath: file.path) {
+            Folders.move(file, to: home, as: item.originalName)
+        }
+        store.setResolved(item.id, true)
+        refreshLists()
+    }
+
+    func copy(_ text: String) { session.copy(text) }
+
+    func resolve(_ item: ReviewItem) {
+        store.setResolved(item.id, true)
+        refreshLists()
+    }
+
+    func setEntered(_ item: AuthItem, _ value: Bool) {
+        store.setEntered(item.id, value)
+        refreshLists()
+    }
+}

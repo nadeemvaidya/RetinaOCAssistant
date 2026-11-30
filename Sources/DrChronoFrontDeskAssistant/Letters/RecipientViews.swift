@@ -1,0 +1,280 @@
+import LetterCore
+import SwiftUI
+
+/// A contact laid out for copying into DrChrono: one Copy button per field, and one for the whole card.
+struct ContactCardView: View {
+    @EnvironmentObject var model: LettersModel
+    let contact: Contact
+    /// The patient whose chart "Save as Referring Doctor" would write to (only offered when that is
+    /// switched on in Settings).
+    var chartPatient: Int?
+    @State private var copied = ""
+    @State private var chartMessage = ""
+    @State private var saving = false
+
+    private var needsEntry: Bool {
+        model.toEnter.contains { $0.id == contact.id }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(contact.name).font(.title3.weight(.semibold))
+                Spacer()
+                Button(copied == "all" ? "Copied" : "Copy All") {
+                    model.copy(contact.cardText)
+                    copied = "all"
+                }
+            }
+            ForEach(contact.card, id: \.label) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(row.label)
+                        .foregroundColor(.secondary)
+                        .frame(width: 96, alignment: .trailing)
+                    Text(row.value)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(copied == row.label ? "Copied" : "Copy") {
+                        model.copy(row.value)
+                        copied = row.label
+                    }
+                    .controlSize(.small)
+                }
+            }
+            if !contact.npi.isEmpty {
+                Text("From the public NPI registry. Its fax numbers are entered by the doctors themselves and can be out of date: confirm the number before relying on it.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            if model.book.contacts.contains(where: { $0.id == contact.id }) {
+                Toggle("Entered in DrChrono", isOn: Binding(get: { !needsEntry },
+                                                             set: { model.markEntered(contact.id, $0) }))
+                    .help("Tick once this contact has been typed into DrChrono; it then leaves the \"To enter\" list")
+            }
+            if let patient = chartPatient, model.cfg.writeReferringDoctor, !contact.last.isEmpty {
+                HStack {
+                    Button("Save as Referring Doctor on This Chart") {
+                        saving = true
+                        Task {
+                            chartMessage = await model.saveToChart(contact, patient: patient)
+                            saving = false
+                        }
+                    }
+                    .disabled(saving)
+                    Text(chartMessage).font(.caption).foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Every contact that was added here and still has to be typed into DrChrono.
+struct ContactsToEnterSheet: View {
+    @EnvironmentObject var model: LettersModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Contacts to enter in DrChrono").font(.title3.weight(.semibold))
+            Text("DrChrono's API cannot add to its Contacts list, so new contacts are entered by hand. Copy each field, then tick \"Entered in DrChrono\".")
+                .font(.callout).foregroundColor(.secondary)
+            if model.toEnter.isEmpty {
+                Text("Nothing waiting.").foregroundColor(.secondary).padding(.vertical, 30)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(model.toEnter) { contact in
+                            GroupBox {
+                                ContactCardView(contact: contact).padding(6)
+                            }
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 600)
+    }
+}
+
+/// Adds a referrer for a patient: from the address book, from the public NPI registry, or typed in.
+/// A new contact's card is shown straight away, ready to copy into DrChrono.
+struct AddRecipientSheet: View {
+    @EnvironmentObject var model: LettersModel
+    @Environment(\.dismiss) private var dismiss
+    let patientID: Int
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case book = "Address Book"
+        case lookup = "NPI Lookup"
+        case typed = "Type It In"
+        var id: String { rawValue }
+    }
+
+    @State private var mode = Mode.book
+    @State private var search = ""
+    @State private var query = NPIRegistry.Query()
+    @State private var results: [Contact] = []
+    @State private var message = ""
+    @State private var searching = false
+    @State private var typedName = ""
+    @State private var typedFax = ""
+    /// Set once a new contact was added: the sheet then shows its card.
+    @State private var added: Contact?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let contact = added {
+                Text("Added as a referrer for this patient").font(.title3.weight(.semibold))
+                Text("This contact is not in DrChrono yet. Copy the fields into DrChrono now, or later from \"To enter in DrChrono\" in the toolbar.")
+                    .font(.callout).foregroundColor(.secondary)
+                GroupBox {
+                    ContactCardView(contact: contact, chartPatient: patientID).padding(6)
+                }
+                Spacer()
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text("Add a referrer").font(.title3.weight(.semibold))
+                Picker("", selection: $mode) {
+                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                switch mode {
+                case .book: bookView
+                case .lookup: lookupView
+                case .typed: typedView
+                }
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 560)
+        .onAppear {
+            query.state = model.cfg.lookupState
+            if model.book.contacts.isEmpty { mode = .lookup }
+        }
+    }
+
+    // Everyone in the address book: people letters have gone to before, for any patient.
+    private var bookView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search the address book", text: $search).textFieldStyle(.roundedBorder)
+            let found = model.book.search(search)
+            if found.isEmpty {
+                Text("Nobody in the address book matches. Try the NPI lookup.").foregroundColor(.secondary)
+            }
+            List(found) { contact in
+                row(contact, isNew: false)
+            }
+        }
+    }
+
+    private var lookupView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField(query.organization ? "Organization name" : "Last name, or a ten-digit NPI", text: $query.last)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { runLookup() }
+                if !query.organization {
+                    TextField("First name", text: $query.first)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 130)
+                        .onSubmit { runLookup() }
+                }
+                TextField("State", text: $query.state)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 54)
+                    .onSubmit { runLookup() }
+                Button("Search") { runLookup() }
+                    .disabled(searching)
+            }
+            Toggle("Search organizations instead of people", isOn: $query.organization)
+            Text("Searches the public NPI registry (CMS). Only what you type here is sent; nothing about the patient.")
+                .font(.caption).foregroundColor(.secondary)
+            if searching { ProgressView().controlSize(.small) }
+            if !message.isEmpty { Text(message).foregroundColor(.orange) }
+            List(results) { contact in
+                row(contact, isNew: true)
+            }
+        }
+    }
+
+    private var typedView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Name as it should appear on the letter, e.g. Jane Smith, MD", text: $typedName)
+                .textFieldStyle(.roundedBorder)
+            TextField("Fax number", text: $typedFax)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 200)
+            if !typedFax.isEmpty && FaxNumber.ten(typedFax) == nil {
+                Text("A fax number needs ten digits.").font(.caption).foregroundColor(.orange)
+            }
+            Button("Add Referrer") {
+                var contact = Contact(name: typedName, fax: FaxNumber.pretty(typedFax))
+                contact.needsEntry = true
+                add(contact, isNew: true)
+            }
+            .disabled(typedName.trimmingCharacters(in: .whitespaces).isEmpty || FaxNumber.ten(typedFax) == nil)
+        }
+    }
+
+    private func row(_ contact: Contact, isNew: Bool) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(contact.name).fontWeight(.medium)
+                if !contact.specialty.isEmpty {
+                    Text(contact.specialty).font(.caption).foregroundColor(.secondary)
+                }
+                if !contact.address.isEmpty {
+                    Text(contact.address).font(.caption).foregroundColor(.secondary)
+                }
+                Text(contact.faxIsUsable ? "Fax \(FaxNumber.pretty(contact.fax))" : "No fax number listed")
+                    .font(.caption)
+                    .foregroundColor(contact.faxIsUsable ? Color.primary : Color.orange)
+            }
+            Spacer()
+            Button("Add") { add(contact, isNew: isNew) }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func runLookup() {
+        guard !searching else { return }
+        searching = true
+        message = ""
+        let q = query
+        Task {
+            let answer = await model.lookup(q)
+            results = answer.results
+            message = answer.message
+            searching = false
+            let state = q.state.trimmingCharacters(in: .whitespaces).uppercased()
+            if state.count == 2 && state != model.cfg.lookupState {
+                model.cfg.lookupState = state
+                model.saveConfig()
+            }
+        }
+    }
+
+    private func add(_ contact: Contact, isNew: Bool) {
+        model.addReferrer(patient: patientID, contact)
+        if isNew {
+            // Show the stored copy, so "Entered in DrChrono" on the card ticks the right entry.
+            added = model.book.contacts.first { $0.isSame(as: contact) } ?? contact
+        } else {
+            dismiss()
+        }
+    }
+}

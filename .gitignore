@@ -1,0 +1,25 @@
+# Build output
+.build/
+build/
+build_log.txt
+*.app
+*.xcodeproj
+.swiftpm/
+xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Never commit credentials or local data
+config.json
+tokens.json
+shared.json
+recipients.json
+sent.json
+history.json
+store.json
+data/
+
+# Never commit documents: scans and samples can contain patient information
+*.pdf

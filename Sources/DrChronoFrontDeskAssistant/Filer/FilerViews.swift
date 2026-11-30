@@ -1,0 +1,324 @@
+import ChartFilerCore
+import SwiftUI
+
+/// The Chart Filer window. It opens by itself when a PDF lands in the watched folder; its settings are
+/// in the app's Settings window.
+struct FilerWindow: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var model: FilerModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        TabView {
+            ActivityView()
+                .tabItem { Text("Activity") }
+            ReviewView()
+                .tabItem { Text("Not Filed (\(model.reviews.filter { !$0.resolved }.count))") }
+            AuthsView()
+                .tabItem { Text("Prior Auths (\(model.auths.filter { !$0.entered }.count))") }
+            CardsView()
+                .tabItem { Text("Insurance Cards (\(model.cards.filter { !$0.done }.count))") }
+        }
+        .padding(10)
+        .frame(minWidth: 860, minHeight: 560)
+        .onAppear { session.openWindow = { id in openWindow(id: id) } }
+    }
+}
+
+// MARK: - Activity
+
+struct ActivityView: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var model: FilerModel
+    @Environment(\.openWindow) private var openWindow
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private func color(_ kind: LogKind) -> Color {
+        switch kind {
+        case .ok: return .green
+        case .review: return .orange
+        case .error: return .red
+        case .simulated: return .purple
+        case .info: return .primary
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if model.watching {
+                    Button("Stop") { model.stop() }
+                } else {
+                    Button("Start") { model.start() }
+                }
+                Text(model.status).foregroundColor(.secondary)
+                Spacer()
+                if model.cfg.testMode {
+                    Text("TEST MODE: only the test patient is written to")
+                        .font(.caption)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.25))
+                        .cornerRadius(5)
+                }
+            }
+            if !session.signedIn {
+                HStack {
+                    Text("Not signed in to DrChrono.").foregroundColor(.red)
+                    Button("Open Settings") { openWindow(id: "settings") }
+                }
+            } else if model.cfg.watchFolder.isEmpty {
+                HStack {
+                    Text("No folder is being watched yet.").foregroundColor(.orange)
+                    Button("Open Settings") { openWindow(id: "settings") }
+                }
+            }
+            ScrollViewReader { proxy in
+                List(model.logLines) { line in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(Self.clock.string(from: line.time))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(.secondary)
+                        Text(line.text)
+                            .font(.callout)
+                            .foregroundColor(color(line.kind))
+                            .textSelection(.enabled)
+                    }
+                    .id(line.id)
+                }
+                .onChange(of: model.logLines.count) { _ in
+                    if let last = model.logLines.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                }
+            }
+            Text("This list and the log file show DrChrono IDs, codes and amounts only - never names or dates of birth.")
+                .font(.caption).foregroundColor(.secondary)
+        }
+    }
+}
+
+// MARK: - Needs review
+
+struct ReviewView: View {
+    @EnvironmentObject var model: FilerModel
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        let open = model.reviews.filter { !$0.resolved }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(open.isEmpty ? "Everything was filed."
+                     : "\(open.count) item(s) from this Mac need you: upload, process or fax them by hand.")
+                Spacer()
+                Button("Open Filed Successfully") { model.openFiledFolder() }
+            }
+            List(open) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(item.unfiled != false ? "NOT FILED" : (item.kind == "Fax" ? "NOT FAXED" : "FILED - TASK MISSING"))
+                            .font(.caption).bold()
+                            .foregroundColor(item.unfiled != false ? .red : .orange)
+                        Text(item.kind).bold()
+                        Text(item.originalName)
+                        Spacer()
+                        Text(Self.day.string(from: item.date)).font(.caption).foregroundColor(.secondary)
+                    }
+                    Text(item.reason).foregroundColor(.orange).textSelection(.enabled)
+                    HStack {
+                        if let p = item.patientID { Text("Likely DrChrono patient ID \(String(p))").font(.caption) }
+                        if let t = item.taskID { Text("DrChrono task \(String(t))").font(.caption) }
+                        Spacer()
+                        Button("Open PDF") { model.open(item.filePath) }
+                        Button("Show in Finder") { model.reveal(item.filePath) }
+                        if item.unfiled != false { Button("Try again") { model.tryAgain(item) } }
+                        Button("Done") { model.resolve(item) }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+// MARK: - Prior authorizations
+
+struct CopyRow: View {
+    @EnvironmentObject var model: FilerModel
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label).foregroundColor(.secondary).frame(width: 130, alignment: .leading)
+            Text(value.isEmpty ? "not read" : value)
+                .foregroundColor(value.isEmpty ? .orange : .primary)
+                .textSelection(.enabled)
+            Spacer()
+            Button("Copy") { model.copy(value) }.disabled(value.isEmpty)
+        }
+    }
+}
+
+struct AuthsView: View {
+    @EnvironmentObject var model: FilerModel
+    @State private var showEntered = false
+
+    var body: some View {
+        let items = model.auths.filter { showEntered || !$0.entered }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Filed in the chart. DrChrono cannot take authorizations from an app, so paste these into the patient's Authorizations section.")
+                    .font(.callout)
+                Spacer()
+                Toggle("Show entered", isOn: $showEntered)
+            }
+            List(items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(item.patientName).bold()
+                        Text("DrChrono patient ID \(String(item.patientID))").font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        if item.alreadyInDrChrono {
+                            Text("This number is already in DrChrono").font(.caption).foregroundColor(.green)
+                        }
+                    }
+                    CopyRow(label: "Authorization #", value: item.auth.authNumber ?? "")
+                    if let r = item.auth.referenceNumber { CopyRow(label: "Reference #", value: r) }
+                    CopyRow(label: "Start date", value: item.auth.startDate?.us ?? "")
+                    CopyRow(label: "End date", value: item.auth.endDate?.us ?? "")
+                    CopyRow(label: "Visits", value: item.auth.visits.map { String($0) } ?? "")
+                    CopyRow(label: "Units", value: item.auth.units.map { String($0) } ?? "")
+                    CopyRow(label: "Procedure codes", value: item.auth.codes.joined(separator: ", "))
+                    CopyRow(label: "Status", value: item.auth.status ?? "")
+                    CopyRow(label: "Payer", value: item.auth.payer ?? "")
+                    HStack {
+                        if let d = item.documentID { Text("DrChrono document \(String(d))").font(.caption).foregroundColor(.secondary) }
+                        Spacer()
+                        Button("Open PDF") { model.open(item.filePath) }
+                        Button(item.entered ? "Mark as not entered" : "Entered in DrChrono") { model.setEntered(item, !item.entered) }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    }
+}
+
+// MARK: - Insurance cards
+
+struct CardRow: View {
+    @EnvironmentObject var model: FilerModel
+    let item: CardItem
+
+    @State private var card = InsuranceCard()
+    @State private var patientID = ""
+    @State private var slot = InsuranceSlot.primary
+    @State private var attach = true
+    @State private var onFile = ""
+    @State private var message = ""
+    @State private var payers: [PayerChoice] = []
+    @State private var busy = false
+    @State private var loaded = false
+
+    private func field(_ label: String, _ value: Binding<String>) -> some View {
+        HStack {
+            Text(label).foregroundColor(.secondary).frame(width: 160, alignment: .leading)
+            TextField(label, text: value)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(item.originalName).bold()
+                Spacer()
+                Button("Open PDF") { model.open(item.filePath) }
+            }
+            Text(item.matchNote).font(.callout).foregroundColor(.orange)
+            HStack {
+                Text("Patient's DrChrono ID").foregroundColor(.secondary).frame(width: 160, alignment: .leading)
+                TextField("ID", text: $patientID).frame(width: 140)
+                Text(item.patientName)
+                if !card.memberName.isEmpty { Text("Name on the card: \(card.memberName)").font(.caption).foregroundColor(.secondary) }
+            }
+            field("Insurance company", $card.company)
+            field("Member ID", $card.memberID)
+            field("Group number", $card.groupNumber)
+            field("Plan name", $card.planName)
+            field("Payer ID", $card.payerID)
+            Picker("Save as", selection: $slot) {
+                ForEach(InsuranceSlot.allCases) { s in
+                    Text(s.label).tag(s)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 420)
+            Toggle("Attach the card pictures (page 1 = front, page 2 = back)", isOn: $attach)
+            HStack {
+                Button("Show what is on file") {
+                    guard let id = Int(patientID) else { return }
+                    Task { onFile = await model.onFile(patientID: id, slot: slot, card: card) }
+                }
+                .disabled(Int(patientID) == nil)
+                Button("Look up payer ID") {
+                    Task { payers = await model.lookupPayers(card.company) }
+                }
+                .disabled(card.company.isEmpty)
+                Spacer()
+                Button("Discard") { model.discardCard(item) }
+                Button("Save to DrChrono") {
+                    guard let id = Int(patientID) else { return }
+                    busy = true
+                    Task {
+                        message = await model.saveCard(item, card: card, patientID: id, slot: slot, attachImages: attach)
+                        busy = false
+                    }
+                }
+                .disabled(busy || Int(patientID) == nil || card.memberID.isEmpty)
+            }
+            if !onFile.isEmpty { Text(onFile).font(.callout).textSelection(.enabled) }
+            ForEach(payers) { p in
+                Button("\(p.name)  -  \(p.payerID)") {
+                    card.payerID = p.payerID
+                    payers = []
+                }
+            }
+            if !message.isEmpty { Text(message).foregroundColor(.red).textSelection(.enabled) }
+        }
+        .padding(.vertical, 6)
+        .onAppear {
+            if !loaded {
+                card = item.card
+                patientID = item.patientID.map { String($0) } ?? ""
+                loaded = true
+            }
+        }
+    }
+}
+
+struct CardsView: View {
+    @EnvironmentObject var model: FilerModel
+
+    var body: some View {
+        let waiting = model.cards.filter { !$0.done }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(waiting.isEmpty
+                 ? "No insurance cards are waiting."
+                 : "Nothing has been written for these cards yet. Check the patient and each field, choose primary, secondary or tertiary, then save.")
+                .font(.callout)
+            List(waiting) { item in
+                CardRow(item: item)
+            }
+        }
+    }
+}
+
