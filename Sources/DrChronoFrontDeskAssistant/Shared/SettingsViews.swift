@@ -10,6 +10,7 @@ struct SettingsView: View {
             SignInTab().tabItem { Text("Sign-In") }
             CopaySettingsTab().tabItem { Text("Copay") }
             LettersSettingsTab().tabItem { Text("Letters") }
+            DocumentsSettingsTab().tabItem { Text("Documents") }
             FilerSettingsTab().tabItem { Text("Chart Filer") }
         }
         .padding(12)

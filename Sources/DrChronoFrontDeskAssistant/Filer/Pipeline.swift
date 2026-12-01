@@ -552,7 +552,10 @@ final class Pipeline {
         var label = kind.label
         if job.isFax && kind == .general {
             // A form from the fax folder is filed under the fax subject ("Surgical Forms").
-            let subject = job.cfg.faxSubject.trimmingCharacters(in: .whitespaces)
+            // A place with its own name for its forms (a low vision clinic) is filed under that instead.
+            let places = FaxRouter.matches(text: fullText, recipients: job.cfg.faxRecipients)
+            let own = places.count == 1 ? places[0].fileAs.trimmingCharacters(in: .whitespaces) : ""
+            let subject = own.isEmpty ? job.cfg.faxSubject.trimmingCharacters(in: .whitespaces) : own
             if !subject.isEmpty { label = Self.fileSafe(subject); description = subject }
             tags = job.cfg.faxTags
         }

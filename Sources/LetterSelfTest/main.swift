@@ -274,5 +274,7 @@ let empty = try? JSONDecoder().decode(Config.self, from: Data("{}".utf8))
 same(empty, Config(), "an empty settings file gives the defaults")
 same(Config().testMode, true, "the app starts in test mode")
 same(Config().faxFrom, "admin@retinaoc.com", "fax sender")
+documentChecks()
+
 print(failures == 0 ? "Self-test passed (\(checks) checks)." : "Self-test: \(failures) of \(checks) checks FAILED.")
 exit(failures == 0 ? 0 : 1)

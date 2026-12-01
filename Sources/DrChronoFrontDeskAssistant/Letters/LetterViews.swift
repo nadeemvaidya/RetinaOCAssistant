@@ -110,9 +110,11 @@ struct ReferrersList: View {
 /// Opened by the Fax Letter button on the schedule.
 struct LetterSheet: View {
     @EnvironmentObject var model: LettersModel
+    @EnvironmentObject var docs: DocumentsModel
     let target: LetterTarget
 
     @State private var showPreview = false
+    @State private var showOutput = false
     @State private var previewData = Data()
     @State private var confirmSend = false
     @State private var fieldsOpen = false
@@ -199,6 +201,13 @@ struct LetterSheet: View {
                     previewData = model.previewPDF()
                     showPreview = true
                 }
+                Button("Print, Save, Email…") {
+                    if let type = DocumentCatalog.builtIn.first(where: { $0.id == DocumentCatalog.referrerLetter }) {
+                        docs.present(model.previewPDF(), type: type, patientID: d.patient.id, day: d.visit.day, emailTo: "")
+                        showOutput = true
+                    }
+                }
+                .help("Print this letter, save it as a PDF, email it, or save it to the chart")
                 Button(model.cfg.testMode ? "Test Fax (\(chosen.count))" : "Fax to \(chosen.count)") {
                     confirmSend = true
                 }
@@ -220,6 +229,9 @@ struct LetterSheet: View {
                 .padding(12)
             }
             .frame(width: 660, height: 780)
+        }
+        .sheet(isPresented: $showOutput) {
+            LetterOutputSheet { showOutput = false }.environmentObject(docs)
         }
         .alert(model.cfg.testMode ? "Send a test fax?" : "Fax this letter?", isPresented: $confirmSend) {
             Button(model.cfg.testMode ? "Send Test" : "Fax") { Task { await model.send() } }

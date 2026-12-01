@@ -40,11 +40,11 @@ struct MenuContent: View {
     var body: some View {
         Text(session.signedIn ? "Chart Filer: \(filer.status)" : "Not signed in to DrChrono")
         Divider()
-        Button("Open Front Desk Assistant") { show("main") }
+        Button("Open RetinaOC Assistant") { show("main") }
         Button(filer.waiting > 0 ? "Open Chart Filer (\(filer.waiting) waiting)" : "Open Chart Filer") { show("filer") }
         Button("Settings…") { show("settings") }
         Divider()
-        Button("Quit Front Desk Assistant") { NSApp.terminate(nil) }
+        Button("Quit RetinaOC Assistant") { NSApp.terminate(nil) }
     }
 }
 
@@ -55,6 +55,7 @@ struct FrontDeskAssistantApp: App {
     @StateObject private var copay: CopayStore
     @StateObject private var letters: LettersModel
     @StateObject private var filer: FilerModel
+    @StateObject private var docs: DocumentsModel
 
     @MainActor
     init() {
@@ -65,17 +66,21 @@ struct FrontDeskAssistantApp: App {
         let session = Session()
         _session = StateObject(wrappedValue: session)
         _copay = StateObject(wrappedValue: CopayStore(session: session))
-        _letters = StateObject(wrappedValue: LettersModel(session: session))
+        let letters = LettersModel(session: session)
+        _letters = StateObject(wrappedValue: letters)
+        _docs = StateObject(wrappedValue: DocumentsModel(session: session, letters: letters))
         _filer = StateObject(wrappedValue: FilerModel(session: session))
     }
 
     var body: some Scene {
-        // The main view: the day's schedule with the estimates, and a Fax Letter button on each visit.
-        Window("DrChrono Front Desk Assistant", id: "main") {
+        // The main view: the day's schedule with the estimates. Opening a visit shows its codes and the
+        // buttons for its documents.
+        Window("RetinaOC Assistant", id: "main") {
             ContentView()
                 .environmentObject(session)
                 .environmentObject(copay)
                 .environmentObject(letters)
+                .environmentObject(docs)
                 .environmentObject(filer)
                 .frame(minWidth: 1080, minHeight: 560)
                 .onAppear { NSApplication.shared.activate(ignoringOtherApps: true) }
@@ -99,10 +104,11 @@ struct FrontDeskAssistantApp: App {
                 .environmentObject(session)
                 .environmentObject(copay)
                 .environmentObject(letters)
+                .environmentObject(docs)
                 .environmentObject(filer)
         }
 
-        MenuBarExtra("Front Desk Assistant", systemImage: "doc.text.magnifyingglass") {
+        MenuBarExtra("RetinaOC Assistant", systemImage: "doc.text.magnifyingglass") {
             MenuContent()
                 .environmentObject(session)
                 .environmentObject(filer)

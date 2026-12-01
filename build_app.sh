@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds DrChronoFrontDeskAssistant.app on a Mac (macOS 13 or later).
+# Builds "RetinaOC Assistant.app" on a Mac (macOS 13 or later).
 # Needs Apple's developer tools:  xcode-select --install   (or Xcode itself)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -25,8 +25,9 @@ swift build -c release --scratch-path "$SCRATCH" --product DrChronoFrontDeskAssi
 BIN="$(swift build -c release --scratch-path "$SCRATCH" --show-bin-path)/DrChronoFrontDeskAssistant"
 
 echo "3/3  Making the app..."
-APP="$OUT/DrChronoFrontDeskAssistant.app"
-rm -rf "$APP"
+APP="$OUT/RetinaOC Assistant.app"
+# The app was called DrChronoFrontDeskAssistant before; the old copy is replaced by this one.
+rm -rf "$APP" "$OUT/DrChronoFrontDeskAssistant.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/DrChronoFrontDeskAssistant"
 
@@ -47,8 +48,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>DrChronoFrontDeskAssistant</string>
-    <key>CFBundleDisplayName</key><string>DrChrono Front Desk Assistant</string>
+    <key>CFBundleName</key><string>RetinaOC Assistant</string>
+    <key>CFBundleDisplayName</key><string>RetinaOC Assistant</string>
     <key>CFBundleIdentifier</key><string>com.retinaoc.frontdeskassistant</string>
     <key>CFBundleExecutable</key><string>DrChronoFrontDeskAssistant</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>

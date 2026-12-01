@@ -1,11 +1,11 @@
-# DrChrono Front Desk Assistant (Mac)
+# RetinaOC Assistant (Mac)
 
 One app in place of three: **Copay Predictor**, **Referral Letters** and **ChartFiler**.
 
 * The main window is the day's schedule with each patient's estimate (Copay Predictor).
-* Every visit has a **Fax Letter** button. It becomes active once the visit's note is locked in DrChrono.
-* The arrow beside a visit opens the **codes** behind the estimate and the patient's **referrers**, with
-  **Add Referrer…** to add a contact there.
+* The arrow beside a visit opens the **codes** behind the estimate and a row of **document buttons**:
+  Referrer Letter, Referral Request, DMV Form, Work Excuse, Low Vision Referral, Surgical Packet, Handouts
+  and Drug Authorization.
 * The chart filing part (ChartFiler) works in the background. Its window opens by itself when a PDF is
   put in the watched folder, and otherwise stays out of the way.
 
@@ -14,12 +14,12 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (117 checks) |
-| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (95 checks) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (174 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (109 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
 | Screens | Type-checked on Linux against a loose stand-in for SwiftUI, which checks that they use the app's own code correctly but not Apple's exact rules |
-| PDF layout and OCR, Keychain, sign-in callback, notifications, menu bar item | Syntax-checked only |
+| PDF layout, form filling, printing and OCR, Keychain, sign-in callback, notifications, menu bar item | Syntax-checked only |
 
 So the first `./build_app.sh` may stop on errors in the screens. Send the error text back and they get fixed.
 
@@ -30,10 +30,12 @@ xcode-select --install        # once, if Apple's developer tools are not install
 ./build_app.sh
 ```
 
-The script runs the self-tests, then builds `DrChronoFrontDeskAssistant.app` into the **Applications folder
+The script runs the self-tests, then builds `RetinaOC Assistant.app` into the **Applications folder
 inside your home folder** (`~/Applications`). Nothing is built inside the project folder: the compiler's
 working files go to `~/Library/Caches/DrChronoFrontDeskAssistant-build`, because a project kept in Google
 Drive or iCloud cannot be built in place.
+The app was called DrChronoFrontDeskAssistant before. Its saved sign-ins and data are kept, and the old app in
+`~/Applications` is replaced.
 After each rebuild macOS asks once more whether the app may use its Keychain items: choose Always Allow.
 The first time it opens, allow its notifications when macOS asks.
 
@@ -75,21 +77,57 @@ The copy happens once. `migrated.json` in the app's folder lists what was copied
 * One row per appointment. Icon: closed lock (note locked, using the codes billed), open lock (not locked,
   using predicted codes), green arrow (already billed). **Prior balance**, **Today** and **Total** are
   colour-coded from blue (small) to red (large).
-* **Fax Letter** is greyed out until the note is locked. Auto-refresh reloads today's schedule every five
-  minutes, so the button wakes up by itself; a notification (no patient name) says when a note was locked.
-  Clicking it opens the letter: recipients, the text (editable), **Preview**, and **Fax**.
-  **Nothing is faxed without a click on Fax and a confirmation that lists the recipients.**
-  After a letter has gone the button reads **Faxed**; if Gmail did not answer it reads **Check Sent**.
-* The **arrow** opens:
+* The rows show the estimates only. The **arrow** opens:
   * **Codes**: each code with copay, deductible, coinsurance and what the estimate rests on. The **x** leaves
     a code out of the estimate; the reload arrow puts it back.
-  * **Referrers**: the people this patient's letters go to. Ticked ones get the letter and stay ticked for
-    the next visit. The chart's referring doctor and primary care physician are offered, not ticked.
-    **Add Referrer…** adds one from the address book, the public **NPI lookup**, or typed in. A new contact's
-    card opens with Copy buttons, because DrChrono's API cannot add to its Contacts list.
-    **To enter in DrChrono** appears in the toolbar while new contacts still have to be typed into DrChrono.
+  * **Documents**: one button for each kind of document (next section).
 * The toolbar also has the date, the **History** menu (upload or download the past claims the estimates
   rest on), auto-refresh and Settings.
+
+## Documents
+
+Each button under a visit makes one document for that patient. When the PDF is ready it is shown with
+**Print**, **Save to PDF**, **Email**, **Save to Chart** (uploads the PDF to the chart's Documents) and
+**Done**. Use any of them, in any order; Done closes the window, and nothing leaves the Mac before a button
+is clicked. Email and fax ask first.
+
+| Button | What it makes | Notes |
+|---|---|---|
+| **Referrer Letter** | The visit summary for the patient's referrers, as before | Greyed out until the note is locked. Recipients and **Add Referrer…** are in the letter window. **Fax** sends it; **Print, Save, Email…** gives the other choices. After faxing the button reads "(faxed)". |
+| **Referral Request** | A letter to the patient: "You are being referred to" the doctor picked, then "You may also see" two others | Pick the doctor by name, specialty, city or ZIP; tick a group (Hoag Medical Group, Mission Heritage) to see only its doctors. The two others are drawn at random from the same specialty, the patient's own city or ZIP first. **Fax Request** faxes a separate page to the picked doctor only: "We are referring", the patient's details, and a request to contact the patient. |
+| **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are read from the visit's note. |
+| **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | **Print also saves a copy to the chart.** |
+| **Low Vision Referral** | The low vision form from Settings with the patient's details filled in | Finish it by hand and scan it into the fax folder: list the low vision clinic there (Settings > Chart Filer) with "Filed as" set to `Low Vision Referral`, and the scan is faxed to it and filed. |
+| **Surgical Packet** | The picked surgery center's packet with the patient's details filled in | No Save to Chart. |
+| **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
+| **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
+
+**Settings > Documents** holds everything these use:
+
+* **Letterhead and signature**: an image of each, and the name printed under the signature. Without a
+  letterhead image the practice name and address from the Letters tab are printed instead.
+* **Forms**: add the PDF for each kind. It must be a *fillable* PDF. **Fields…** lists the form's boxes and
+  what goes in each; the app guesses from the boxes' names and you correct it once.
+* **Pickers' lists**: the surgery centers and the insurance companies.
+* **Handouts**: the PDFs to choose from.
+* **More kinds of document**: adds a new button with its own form, no programming needed.
+* **Referral directory**: import a list of doctors saved as CSV (columns Name, Specialty, Group, Phone, Fax,
+  Address, City, State, Zip in any order). The address book from the Referrer Letters is included too.
+  DrChrono's API does not give out its Contacts list, so the doctors come from these two places.
+* **Wording** of the work excuse, the referral letters and the email to a patient.
+
+Good to know:
+
+* **Test mode** (Settings > Letters) covers these too: nothing is emailed, faxed to a real number, or
+  saved to a chart while it is on.
+* **Email** goes out as an ordinary Gmail message from the practice's address with the PDF attached. The
+  subject, the text and the attachment's name never carry patient details, but the PDF does, and ordinary
+  email is not encrypted end to end.
+* **Save to Chart** uploads once for each PDF. If DrChrono does not answer, the app says so instead of
+  trying again; look in the chart's Documents before saving again.
+* To add a kind that needs its own logic, add an entry to `DocumentCatalog.builtIn` in
+  `Sources/LetterCore/Documents.swift` and, if it is not a plain form, a case for it in
+  `Documents/DocViews.swift`.
 
 ## Chart filing
 
@@ -263,6 +301,6 @@ patient record, and faxing. Try each on the test patient first, in test mode.
 * `Sources/DrChronoKit`: the one sign-in (token manager, Keychain) and the Gmail sender.
 * `Sources/CopayCore`, `Sources/LetterCore`, `Sources/ChartFilerCore`: the rules of each part, as in the
   separate apps. `swift run LetterSelfTest`, `swift run FilerSelfTest` and `swift test` check them.
-* `Sources/DrChronoFrontDeskAssistant`: the Mac app. `Shared/` (app, sign-in, settings window, first-launch
+* `Sources/DrChronoFrontDeskAssistant`: the Mac app (the folder keeps its first name). `Documents/` is the visit documents. `Shared/` (app, sign-in, settings window, first-launch
   copy), `Copay/` (schedule and main window), `Letters/` (referrers, letter, fax), `Filer/` (folder watching,
   filing, Chart Filer window).

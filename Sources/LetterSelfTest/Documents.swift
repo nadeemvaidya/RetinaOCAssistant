@@ -1,0 +1,111 @@
+import Foundation
+import LetterCore
+
+/// The visit documents: form filling, the referral directory, the short letters and the email. Made-up data only.
+func documentChecks() {
+    guard let p = PatientDemographics(object("""
+    {"id": 7, "first_name": "Pat", "last_name": "Example", "date_of_birth": "1950-03-07", "gender": "Female",
+     "address": "1 Main St", "city": "Irvine", "state": "CA", "zip_code": "92618", "cell_phone": "714-555-0100",
+     "email": "pat@example.com",
+     "primary_insurance": {"insurance_company": "Acme Health", "insurance_id_number": "M123", "insurance_group_number": "G9"}}
+    """)) else {
+        expect(false, "patient details read")
+        return
+    }
+    same(p.fullAddress, "1 Main St, Irvine, CA 92618", "address on one line")
+    same(p.sexWord, "Female", "sex")
+    let day = DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 3, day: 6, hour: 12).date ?? Date()
+    same(p.age(on: day), 75, "age the day before a birthday")
+
+    let v = FormVariables.values(patient: p, visitDay: "2026-11-30", today: day, doctorName: "Dr A", practiceName: "Practice",
+                                 practiceLines: ["1 St", "Phone 1"], vision: ["visionOD": "20/40", "other": "x"],
+                                 choice: FormChoice(name: "Center A", fax: "7145550123"))
+    same(v["patient.dob"], "03/07/1950", "dob variable")
+    same(v["insurance.memberID"], "M123", "member ID variable")
+    same(v["visit.date"], "11/30/2026", "visit date variable")
+    same(v["visionOD"], "20/40", "vision variable")
+    expect(v["other"] == nil, "only known vision keys are taken")
+    same(v["choice.fax"], "(714) 555-0123", "choice fax variable")
+    expect(Set(FormVariables.all.map { $0.key }).isSubset(of: Set(v.keys).union(FormVariables.vision)), "every listed variable has a value")
+
+    same(FormVariables.guess(field: "Patient Last Name"), "patient.last", "guess last name")
+    same(FormVariables.guess(field: "DOB"), "patient.dob", "guess dob")
+    same(FormVariables.guess(field: "Visual Acuity OD"), "visionOD", "guess vision right")
+    same(FormVariables.guess(field: "pinhole_left"), "pinholeOS", "guess pinhole left")
+    same(FormVariables.guess(field: "Physician Phone"), nil, "the doctor's phone is not the patient's")
+    same(FormVariables.guess(field: "Zip Code"), "patient.zip", "guess zip")
+    same(FormVariables.guess(field: "Member ID #"), "insurance.memberID", "guess member ID")
+    same(FormVariables.guess(field: "Signature"), nil, "signature is left alone")
+
+    same(FormVariables.vision(note: [(name: "Vision OD", value: " 20/25 "), (name: "PinholeOS", value: "")],
+                              names: ["visionOD": "visionod", "pinholeOS": "pinholeOS"]),
+         ["visionOD": "20/25"], "vision fields found by name, empty ones skipped")
+
+    var t = TemplateFile(label: "", file: "a.pdf", mapping: ["Name": "patient.fullName", "Fax": "choice.fax", "Mid": "patient.middle"])
+    same(t.fieldValues(v), ["Name": "Pat Example", "Fax": "(714) 555-0123"], "form values, empty ones left out")
+    var s = DocSettings()
+    t.label = "Center A"
+    s.templates["x"] = [TemplateFile(label: "", file: "all.pdf"), t]
+    same(s.template(for: "x", choice: FormChoice(name: "center a"))?.file, "a.pdf", "a choice's own form")
+    same(s.template(for: "x", choice: FormChoice(name: "Center B"))?.file, "all.pdf", "the unlabelled form for the rest")
+    expect(s.template(for: "y", choice: nil) == nil, "no form added")
+    s.customTypes = [DocumentType(id: "custom-1", title: "School Note", icon: "doc", style: .pdfForm)]
+    same(s.types.count, DocumentCatalog.builtIn.count + 1, "a kind added in Settings gets a button")
+    let back = (try? JSONEncoder().encode(s)).flatMap { try? JSONDecoder().decode(DocSettings.self, from: $0) }
+    expect(back == s, "document settings round trip")
+    expect((try? JSONDecoder().decode(DocSettings.self, from: Data("{}".utf8))) == DocSettings(), "empty settings load as defaults")
+    same(DocumentCatalog.builtIn.map { $0.title }, ["Referrer Letter", "Referral Request", "DMV Form", "Work Excuse",
+         "Low Vision Referral", "Surgical Packet", "Handouts", "Drug Authorization"], "the buttons, in order")
+    same(DocumentCatalog.builtIn.filter { !$0.offersChart }.map { $0.id }, ["surgical-packet", "handouts"], "no Save to Chart for these")
+    same(DocumentCatalog.builtIn[3].fileName, "WorkExcuse.pdf", "plain file name")
+
+    // The directory
+    let csv = "Name,Specialty,Group,Phone,Fax,Address,City,Zip\r\n\"Smith, Jane MD\",Cardiology,Hoag Med Grp,7145550001,7145550002,\"1 A St, Ste 2\",Irvine,92618\nBob Jones MD,Cardiology,Mission Heritage Medical Group,,7145550003,2 B St,Mission Viejo,92691\nAmy Wu MD,Cardiology,,,,3 C St,Irvine,92618\nCal Roe MD,Neurology,,,,4 D St,Irvine,92618\n"
+    let found = ReferralDirectory.parse(csv: csv, group: "Hoag")
+    same(found.count, 4, "four doctors read")
+    guard found.count == 4 else { return }
+    same(found[0].contact.name, "Smith, Jane MD", "quoted name with a comma")
+    same(found[0].groups, ["Hoag Medical Group"], "group spelled one way")
+    same(found[1].groups, ["Mission Heritage"], "second group")
+    same(found[2].groups, ["Hoag Medical Group"], "a row with no group takes the one given")
+    same(found[0].contact.address, "1 A St, Ste 2, Irvine 92618", "address with city and zip")
+    same(ReferralDirectory.search(found, text: "cardio irvine", groups: []).count, 2, "search by specialty and city")
+    same(ReferralDirectory.search(found, text: "", groups: ["Mission Heritage"]).map { $0.contact.name }, ["Bob Jones MD"], "group filter")
+    same(ReferralDirectory.groups(in: found), ["Hoag Medical Group", "Mission Heritage"], "groups offered")
+    var rng = SystemRandomNumberGenerator()
+    let alts = ReferralDirectory.alternates(primary: found[0], pool: found, patientCity: "Irvine", patientZip: "92618-1234", using: &rng)
+    same(alts.map { $0.contact.name }, ["Amy Wu MD", "Bob Jones MD"], "others of the same specialty, the patient's city first")
+    expect(ReferralDirectory.alternates(primary: found[3], pool: found, patientCity: "", patientZip: "", using: &rng).isEmpty, "no one else in that specialty")
+    let merged = ReferralDirectory.merge(found, adding: ReferralDirectory.parse(csv: "Name,Fax\nBob Jones MD,7145550003\n", group: "Hoag Medical Group"))
+    same(merged.count, 4, "a doctor already listed is not added twice")
+    same(merged[1].groups, ["Mission Heritage", "Hoag Medical Group"], "and gains the new group")
+    same(ReferralDirectory.pool(imported: found, book: [Contact(name: "Bob Jones MD", fax: "7145550003"), Contact(name: "New Doc", fax: "")]).count, 5, "address book added once")
+
+    // The letters
+    var ls = LetterSettings()
+    ls.practiceName = "Retina Orange County"
+    let excuse = ShortLetters.workExcuse(patientName: "Pat Example", visitDay: "2026-11-30", letter: ls, docs: DocSettings(), today: day)
+    same(excuse.body.last, "Pat Example was seen at Retina Orange County on November 30, 2026. Please excuse them from work. They may return to work on December 1, 2026.", "work excuse")
+    same(excuse.body.first, "To whom it may concern:", "work excuse greeting")
+    same(excuse.signer, "Nadeem N. Vaidya, M.D.", "signer")
+    same(ShortLetters.dayAfter("2026-12-31"), "January 1, 2027", "day after, over the year end")
+    let forPatient = ShortLetters.referralForPatient(patient: p, primary: found[0], alternates: alts, letter: ls, docs: DocSettings(), today: day)
+    let text = forPatient.body.joined(separator: "\n")
+    expect(text.contains("You are being referred to:\n\nSmith, Jane MD\nCardiology\n1 A St, Ste 2, Irvine 92618\nPhone: (714) 555-0001\nFax: (714) 555-0002"), "the patient's letter names the doctor with contact details")
+    expect(text.contains("You may also see:\n\nAmy Wu MD"), "and the other choices")
+    let fax = ShortLetters.referralFax(patient: p, primary: found[0], reason: "Chest pain", letter: ls, docs: DocSettings(), today: day)
+    let faxText = fax.body.joined(separator: "\n")
+    expect(faxText.contains("We are referring the following patient to your office:\n\nName: Pat Example\nDate of birth: 03/07/1950"), "the fax gives the patient's details")
+    expect(faxText.contains("Insurance: Acme Health, member ID M123") && faxText.contains("Reason for referral: Chest pain"), "insurance and reason")
+    expect(faxText.hasSuffix("Please contact the patient to set up an appointment."), "the request")
+    expect(!faxText.contains("Amy Wu") && !faxText.contains("Bob Jones"), "the fax does not name the other choices")
+    expect(!fax.footer.isEmpty && forPatient.footer.isEmpty, "confidentiality footer on the fax only")
+
+    // Email
+    same(Outbound.emailAddress(" pat@example.com "), "pat@example.com", "email accepted")
+    expect(Outbound.emailAddress("pat@example") == nil && Outbound.emailAddress("a b@example.com") == nil, "bad emails refused")
+    let mime = String(decoding: Outbound.mime(from: "a@x.com", to: "b@y.com", subject: "From us", body: "Hello",
+                                             attachments: [(name: "WorkExcuse.pdf", pdf: Data("%PDF".utf8))], boundary: "B"), as: UTF8.self)
+    expect(mime.contains("To: b@y.com\r\n") && mime.contains("filename=\"WorkExcuse.pdf\"")
+           && mime.contains(Data("Hello".utf8).base64EncodedString()) && mime.hasSuffix("\r\n--B--\r\n"), "email with a text and an attachment")
+}

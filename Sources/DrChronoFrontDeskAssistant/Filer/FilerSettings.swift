@@ -65,7 +65,7 @@ struct FilerSettingsTab: View {
 
                 GroupBox("Surgery centers: fax or email") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Choose for each surgery center how its forms are sent.")
+                        Text("Choose for each place how its forms are sent. Other places forms go to, such as a low vision clinic, can be listed here too.")
                             .font(.caption).foregroundColor(.secondary)
                         ForEach($model.cfg.faxRecipients) { $r in
                             HStack {
@@ -86,6 +86,8 @@ struct FilerSettingsTab: View {
                                     Text(FaxRouter.address(fax: r.fax, domain: model.cfg.faxDomain) ?? "not a 10-digit number")
                                         .font(.caption).foregroundColor(.secondary).frame(width: 220, alignment: .leading)
                                 }
+                                TextField("Filed as (optional)", text: $r.fileAs).frame(width: 140)
+                                    .help("What the form is called in the chart, for example Low Vision Referral. Blank = the email subject below.")
                                 Button("Remove") { model.cfg.faxRecipients.removeAll { $0.id == r.id } }
                             }
                         }
@@ -117,7 +119,7 @@ struct FilerSettingsTab: View {
                             Text("Assign the tasks to the DrChrono user group")
                             TextField("Front Office", text: $model.cfg.taskGroupName).frame(width: 200)
                         }
-                        Toggle("Open Front Desk Assistant when I log in to this Mac", isOn: Binding(
+                        Toggle("Open RetinaOC Assistant when I log in to this Mac", isOn: Binding(
                             get: { model.launchAtLogin },
                             set: { model.setLaunchAtLogin($0) }))
                         Text("The folder is watched only while the app is open. Closing its windows leaves it running in the menu bar.")

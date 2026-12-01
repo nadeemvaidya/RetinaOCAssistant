@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 private enum Column {
     static let icon: CGFloat = 22
     static let money: CGFloat = 104
-    static let fax: CGFloat = 132
 }
 
 /// Blue for small amounts, through green and yellow, to red for large ones.
@@ -34,13 +33,13 @@ struct HeatAmount: View {
     }
 }
 
-/// The main window: the day's schedule with each patient's estimate. Each visit has a Fax Letter button
-/// that becomes active once its note is locked; the arrow opens the codes behind the estimate and the
-/// patient's referrers.
+/// The main window: the day's schedule with each patient's estimate. The arrow opens the codes behind
+/// the estimate and the buttons for the visit's documents.
 struct ContentView: View {
     @EnvironmentObject var session: Session
     @EnvironmentObject var store: CopayStore
     @EnvironmentObject var letters: LettersModel
+    @EnvironmentObject var docs: DocumentsModel
     @EnvironmentObject var filer: FilerModel
     @Environment(\.openWindow) private var openWindow
     @State private var expanded: Set<Int> = []
@@ -71,7 +70,10 @@ struct ContentView: View {
         .task { await store.reload() }
         .onChange(of: store.date) { _ in Task { await store.reload() } }
         .sheet(item: $letters.target, onDismiss: { letters.close() }) { target in
-            LetterSheet(target: target).environmentObject(letters)
+            LetterSheet(target: target).environmentObject(letters).environmentObject(docs)
+        }
+        .sheet(item: $docs.target, onDismiss: { docs.close() }) { target in
+            DocSheet(target: target).environmentObject(docs)
         }
         .sheet(isPresented: $showContacts) {
             ContactsToEnterSheet().environmentObject(letters)
@@ -180,7 +182,6 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Text("Patient").frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, Column.icon + 32)
-            Text("Letter").frame(width: Column.fax, alignment: .center)
             Text("Prior balance").frame(width: Column.money, alignment: .trailing)
             Text("Today").frame(width: Column.money, alignment: .trailing)
             Text("Total").frame(width: Column.money, alignment: .trailing)
@@ -240,7 +241,7 @@ struct ContentView: View {
     private var signInView: some View {
         VStack(spacing: 14) {
             Spacer()
-            Text("DrChrono Front Desk Assistant").font(.largeTitle.weight(.semibold))
+            Text("RetinaOC Assistant").font(.largeTitle.weight(.semibold))
             Text(session.hasSecret
                  ? "Sign in to DrChrono to load today's schedule."
                  : "Enter your DrChrono API client ID and secret in Settings (⌘,), then sign in.")
@@ -296,7 +297,6 @@ struct VisitRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            faxButton.frame(width: Column.fax)
             HeatAmount(amount: visit.priorBalance, hotAt: hotAt)
                 .help(visit.priorBalance == nil ? "The balance could not be loaded"
                       : "Patient balance on earlier visits")
@@ -306,38 +306,6 @@ struct VisitRow: View {
                 .help("Prior balance plus today's estimate")
         }
         .contentShape(Rectangle())
-    }
-
-    /// Opens the visit's letter. Active once the note is locked; nothing is faxed until the letter has
-    /// been looked at and Fax is clicked there.
-    private var faxButton: some View {
-        let state = visit.kind == .unlocked ? LetterState.ready : letters.state(appointment: visit.id)
-        let title: String
-        let icon: String
-        switch state {
-        case .sent:
-            title = "Faxed"
-            icon = "checkmark.circle.fill"
-        case .check:
-            title = "Check Sent"
-            icon = "exclamationmark.triangle.fill"
-        case .ready, .skipped:
-            title = "Fax Letter"
-            icon = "envelope"
-        }
-        return Button {
-            letters.open(appointment: visit.id, patientID: visit.patientID, patientName: visit.patient)
-        } label: {
-            Label(title, systemImage: icon)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(state == .sent ? Color.green : state == .check ? Color.orange : Color.accentColor)
-        .disabled(visit.kind == .unlocked)
-        .help(visit.kind == .unlocked ? "Available once the note is locked in DrChrono"
-              : state == .sent ? "The letter for this visit was faxed. Click to see who it went to."
-              : state == .check ? "Gmail did not answer for a recipient. Click to see what to check."
-              : "Review this visit's letter and fax it to the patient's referrers")
     }
 
     private var subtitle: String {
@@ -369,10 +337,8 @@ struct VisitRow: View {
         VStack(alignment: .leading, spacing: 14) {
             codes
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Referrers").font(.headline)
-                ReferrersList(patientID: visit.patientID)
-            }
+            DocumentButtons(appointment: visit.id, patientID: visit.patientID, patientName: visit.patient,
+                            day: Days.iso(store.date), locked: visit.kind != .unlocked)
         }
         .padding(.vertical, 6)
         .padding(.leading, 4)

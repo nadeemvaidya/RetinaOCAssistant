@@ -1,0 +1,299 @@
+import LetterCore
+import SwiftUI
+
+/// Settings > Documents: the forms, handouts, pickers' lists, the referral directory and the wording.
+struct DocumentsSettingsTab: View {
+    @EnvironmentObject var docs: DocumentsModel
+    @State private var mapping: MappingTarget?
+    @State private var importGroup = ""
+    @State private var importMessage = ""
+
+    /// The form whose fields are being matched: which kind's list it is in ("" = none), and which form.
+    struct MappingTarget: Identifiable {
+        let id: UUID
+        let type: String
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func templates(_ type: String) -> Binding<[TemplateFile]> {
+        Binding(get: { docs.settings.templates[type] ?? [] }, set: { docs.settings.templates[type] = $0 })
+    }
+
+    private func choices(_ type: String) -> Binding<[FormChoice]> {
+        Binding(get: { docs.settings.choices[type] ?? [] }, set: { docs.settings.choices[type] = $0 })
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                letterhead
+                ForEach(docs.settings.types.filter { $0.style == .pdfForm }) { type in
+                    formBox(type)
+                }
+                handouts
+                custom
+                directory
+                wording
+            }
+            .padding(12)
+        }
+        .onChange(of: docs.settings) { _ in docs.saveSettings() }
+        .sheet(item: $mapping) { target in
+            FieldMappingSheet(type: target.type, templateID: target.id) { mapping = nil }
+                .environmentObject(docs)
+        }
+    }
+
+    private func fileRow(_ title: String, file: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Text(file.wrappedValue.isEmpty ? "none" : "added").foregroundColor(.secondary)
+            Button("Choose…") {
+                if let url = DocPDF.chooseFile(images: true), let name = docs.store(url) { file.wrappedValue = name }
+            }
+            Button("Clear") { file.wrappedValue = "" }.disabled(file.wrappedValue.isEmpty)
+        }
+    }
+
+    private var letterhead: some View {
+        GroupBox("Letterhead and signature") {
+            VStack(alignment: .leading, spacing: 6) {
+                fileRow("Letterhead image", file: $docs.settings.letterheadFile)
+                fileRow("Signature image", file: $docs.settings.signatureFile)
+                HStack { Text("Name under the signature"); TextField("Name", text: $docs.settings.signerName) }
+                note("Used by the Referral Request and the Work Excuse. A PNG or JPEG works best. With no letterhead image, the practice name and address from the Letters tab are printed at the top instead.")
+            }
+            .padding(6)
+        }
+    }
+
+    private func formBox(_ type: DocumentType) -> some View {
+        GroupBox(type.title) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(templates(type.id)) { t in
+                    TemplateRow(template: t, choiceLabel: type.choiceLabel,
+                                onFields: { mapping = MappingTarget(id: t.wrappedValue.id, type: type.id) },
+                                onRemove: { templates(type.id).wrappedValue.removeAll { $0.id == t.wrappedValue.id } })
+                }
+                Button(templates(type.id).wrappedValue.isEmpty ? "Add the PDF Form…" : "Add Another PDF Form…") {
+                    if let url = DocPDF.chooseFile(), let t = docs.newTemplate(from: url, label: "") {
+                        templates(type.id).wrappedValue.append(t)
+                    }
+                }
+                if !type.choiceLabel.isEmpty {
+                    Divider()
+                    Text("\(type.choiceLabel) list").font(.callout.weight(.semibold))
+                    ForEach(choices(type.id)) { c in
+                        ChoiceRow(choice: c) { choices(type.id).wrappedValue.removeAll { $0.id == c.wrappedValue.id } }
+                    }
+                    Button("Add") { choices(type.id).wrappedValue.append(FormChoice()) }
+                    note("These are what the picker offers. A form labelled with one of these names is used for it; the unlabelled form is used for the rest.")
+                } else {
+                    note("The form must be a fillable PDF. Fields… shows which of the patient's details goes in each box.")
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var handouts: some View {
+        GroupBox("Handouts") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach($docs.settings.handouts) { h in
+                    HandoutRow(handout: h) { docs.settings.handouts.removeAll { $0.id == h.wrappedValue.id } }
+                }
+                Button("Add a Handout PDF…") {
+                    if let url = DocPDF.chooseFile(), let name = docs.store(url) {
+                        docs.settings.handouts.append(TemplateFile(label: url.deletingPathExtension().lastPathComponent, file: name))
+                    }
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var custom: some View {
+        GroupBox("More kinds of document") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach($docs.settings.customTypes) { t in
+                    CustomTypeRow(type: t) { docs.settings.customTypes.removeAll { $0.id == t.wrappedValue.id } }
+                }
+                Button("Add a Kind of Document") {
+                    docs.settings.customTypes.append(DocumentType(id: "custom-" + UUID().uuidString, title: "New Form",
+                                                                  icon: "doc.text", style: .pdfForm))
+                }
+                note("Each one adds a button under every visit and a box above for its PDF form. The patient's details are filled in the same way as the built-in forms.")
+            }
+            .padding(6)
+        }
+    }
+
+    private var directory: some View {
+        GroupBox("Referral directory") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(docs.imported.count) doctors imported, plus the contacts already in the address book.")
+                HStack {
+                    TextField("Group for rows that name none (for example Hoag Medical Group)", text: $importGroup)
+                    Button("Import a CSV List…") {
+                        if let url = DocPDF.chooseFile(csv: true) { importMessage = docs.importDoctors(from: url, group: importGroup) }
+                    }
+                    Button("Clear the Imported List") { docs.clearImported(); importMessage = "Cleared." }
+                        .disabled(docs.imported.isEmpty)
+                }
+                if !importMessage.isEmpty { note(importMessage) }
+                note("Save the spreadsheet as CSV. The first row names the columns: Name (or First and Last), Specialty, Group, Phone, Fax, Address, City, State, Zip, in any order. A group is offered as a filter when a doctor is picked for a Referral Request. Importing again adds to the list; a doctor already there gains the new group.")
+            }
+            .padding(6)
+        }
+    }
+
+    private func visionField(_ key: String) -> Binding<String> {
+        Binding(get: { docs.settings.visionFields[key] ?? key }, set: { docs.settings.visionFields[key] = $0 })
+    }
+
+    private var wording: some View {
+        GroupBox("Wording") {
+            VStack(alignment: .leading, spacing: 6) {
+                Group {
+                    Text("Work excuse")
+                    TextField("Work excuse", text: $docs.settings.workExcuse)
+                    note("{patient}, {practice}, {date} (the visit) and {return} (the day after) are filled in.")
+                    Text("Last line of the patient's referral letter")
+                    TextField("Closing", text: $docs.settings.referralClosing)
+                    Text("Request in the fax to the doctor")
+                    TextField("Request", text: $docs.settings.referralRequest)
+                }
+                Divider()
+                HStack { Text("Email subject"); TextField("Subject", text: $docs.settings.emailSubject) }
+                HStack { Text("Email text"); TextField("Text", text: $docs.settings.emailBody) }
+                note("Keep patient details out of the subject and the text.")
+                Divider()
+                Text("Names of the vision fields in the DrChrono note")
+                ForEach(FormVariables.vision, id: \.self) { key in
+                    HStack { Text(key).frame(width: 90, alignment: .leading); TextField(key, text: visionField(key)) }
+                }
+                note("Capitals, spaces and punctuation do not matter.")
+            }
+            .padding(6)
+        }
+    }
+}
+
+/// One PDF form in a kind's list.
+struct TemplateRow: View {
+    @Binding var template: TemplateFile
+    let choiceLabel: String
+    let onFields: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack {
+            if choiceLabel.isEmpty {
+                Text("Form added")
+            } else {
+                TextField("\(choiceLabel) this form is for (blank = all others)", text: $template.label)
+            }
+            Text("\(template.mapping.count) fields filled").font(.caption).foregroundColor(.secondary)
+            Button("Fields…") { onFields() }
+            Button("Remove") { onRemove() }
+        }
+    }
+}
+
+struct HandoutRow: View {
+    @Binding var handout: TemplateFile
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack {
+            TextField("Name of the handout", text: $handout.label)
+            Button("Remove") { onRemove() }
+        }
+    }
+}
+
+/// A kind of document added in Settings.
+struct CustomTypeRow: View {
+    @Binding var type: DocumentType
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack {
+            TextField("Name on the button", text: $type.title)
+            TextField("Picker's name (optional)", text: $type.choiceLabel).frame(width: 170)
+            Toggle("Save to Chart", isOn: $type.offersChart)
+            Toggle("Vision", isOn: $type.usesVision)
+            Button("Remove") { onRemove() }
+        }
+    }
+}
+
+/// One entry in a picker's list.
+struct ChoiceRow: View {
+    @Binding var choice: FormChoice
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack {
+            TextField("Name", text: $choice.name)
+            TextField("Fax", text: $choice.fax).frame(width: 130)
+            TextField("Phone", text: $choice.phone).frame(width: 130)
+            Button("Remove") { onRemove() }
+        }
+    }
+}
+
+/// Which of the patient's details goes in each box of one PDF form.
+struct FieldMappingSheet: View {
+    @EnvironmentObject var docs: DocumentsModel
+    let type: String
+    let templateID: UUID
+    let onDone: () -> Void
+
+    private var template: TemplateFile? { (docs.settings.templates[type] ?? []).first { $0.id == templateID } }
+
+    private func choice(_ field: String) -> Binding<String> {
+        Binding(get: { template?.mapping[field] ?? "" },
+                set: { key in
+                    guard var list = docs.settings.templates[type], let i = list.firstIndex(where: { $0.id == templateID }) else { return }
+                    list[i].mapping[field] = key.isEmpty ? nil : key
+                    docs.settings.templates[type] = list
+                })
+    }
+
+    var body: some View {
+        let fields = template.map { docs.fieldNames($0) } ?? []
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if fields.isEmpty {
+                        Text("This PDF has no fillable fields, so nothing can be filled in. Ask for the fillable version of the form, or make the boxes fillable in a PDF editor.")
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(fields, id: \.self) { field in
+                        HStack {
+                            Text(field).frame(width: 260, alignment: .leading).lineLimit(1).help(field)
+                            Picker("", selection: choice(field)) {
+                                Text("Leave empty").tag("")
+                                ForEach(FormVariables.all) { v in Text(v.label).tag(v.key) }
+                            }
+                            .labelsHidden()
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            Divider()
+            HStack {
+                Text("The names on the left are the form's own names for its boxes.").font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("Done") { onDone() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(12)
+        }
+        .frame(width: 640, height: 620)
+    }
+}

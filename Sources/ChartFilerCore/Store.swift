@@ -13,6 +13,8 @@ public struct FaxRecipient: Codable, Equatable, Identifiable {
     /// Where the forms go when `delivery` is `.email`.
     public var email = ""
     public var delivery: Delivery = .fax
+    /// What a form sent here is filed in the chart as ("Low Vision Referral"). Empty = the usual name.
+    public var fileAs = ""
 
     public init() {}
 
@@ -32,6 +34,7 @@ public struct FaxRecipient: Codable, Equatable, Identifiable {
         fax = try c.decodeIfPresent(String.self, forKey: .fax) ?? ""
         email = try c.decodeIfPresent(String.self, forKey: .email) ?? ""
         delivery = (try? c.decodeIfPresent(Delivery.self, forKey: .delivery)) ?? .fax
+        fileAs = try c.decodeIfPresent(String.self, forKey: .fileAs) ?? ""
     }
 }
 

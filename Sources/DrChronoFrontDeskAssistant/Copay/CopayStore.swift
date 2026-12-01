@@ -362,7 +362,7 @@ final class CopayStore: ObservableObject {
         if let known = knownLocked, known.day == day {
             let fresh = locked.subtracting(known.ids).count
             if fresh > 0 {
-                Notifier.post(title: "Front Desk Assistant",
+                Notifier.post(title: "RetinaOC Assistant",
                               body: fresh == 1 ? "A note was locked. Its letter is ready to fax."
                                                : "\(fresh) notes were locked. Their letters are ready to fax.")
             }

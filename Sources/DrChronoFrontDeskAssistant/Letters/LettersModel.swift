@@ -58,8 +58,8 @@ final class LettersModel: ObservableObject {
     @Published private(set) var logVersion = 0
 
     let session: Session
-    private let api: DrChrono
-    private let catalog: FieldCatalog
+    let api: DrChrono
+    let catalog: FieldCatalog
     private let icd: ICDLookup
     let book: RecipientBook
     private let log: SentLog
@@ -200,7 +200,7 @@ final class LettersModel: ObservableObject {
 
     // MARK: - One letter
 
-    private func doctorName(_ id: Int?) async -> String {
+    func doctorName(_ id: Int?) async -> String {
         guard let id = id else { return "" }
         if let hit = doctorNames[id] { return hit }
         let name = (try? await api.doctorName(id)) ?? ""

@@ -100,6 +100,61 @@ public final class DrChrono: @unchecked Sendable {
         throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
     }
 
+    /// Uploads a PDF to a patient's chart (Documents) and returns its ID. Sent once: when no answer comes
+    /// back it is reported, never repeated, so a document is not filed twice.
+    public func uploadDocument(patient: Int, doctor: Int?, date: String, description: String,
+                               filename: String, pdf: Data) async throws -> Int {
+        guard !pdf.isEmpty else { throw DCError.unexpected("the document is empty - nothing was uploaded") }
+        let u = try makeURL("/api/documents", [])
+        let label = "POST \(u.path)"
+        let boundary = "FDA-\(UUID().uuidString)"
+        var fields = [("patient", String(patient)), ("date", date), ("description", description)]
+        if let d = doctor { fields.append(("doctor", String(d))) }
+        var body = Data()
+        for (k, v) in fields {
+            let plain = v.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(plain)\r\n".utf8))
+        }
+        let name = filename.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"document\"; filename=\"\(name.isEmpty ? "Document.pdf" : name)\"\r\nContent-Type: application/pdf\r\n\r\n".utf8))
+        body.append(pdf)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        var access = try await tokens.access()
+        for attempt in 0..<2 {
+            var req = URLRequest(url: u)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 180
+            req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            let result: (Data, URLResponse)
+            do {
+                result = try await session.data(for: req)
+            } catch {
+                throw DCError.unexpected("DrChrono did not answer \(label); it may or may not have gone through - check the chart's Documents before saving again")
+            }
+            let http = result.1 as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if status == 401 && attempt == 0 {
+                access = try await tokens.refresh(ifStillUsing: access)     // a 401 means nothing was written
+                continue
+            }
+            if status == 429 {
+                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+            }
+            guard (200..<300).contains(status) else {
+                throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
+            }
+            let answer = (try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any] ?? [:]
+            guard let id = J.int(answer["id"]) else {
+                throw DCError.unexpected("DrChrono accepted the upload but returned no document ID - check the chart's Documents")
+            }
+            return id
+        }
+        throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+    }
+
     /// A read. Reads are safe to repeat, so a 5xx or a dropped connection gets three tries.
     public func getJSON(_ path: String, query: [(String, String)] = []) async throws -> Any {
         var lastError: Error = DCError.unexpected("no attempt made")

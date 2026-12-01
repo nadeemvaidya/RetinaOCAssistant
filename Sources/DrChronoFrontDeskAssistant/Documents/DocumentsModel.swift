@@ -1,0 +1,382 @@
+import DrChronoKit
+import Foundation
+import LetterCore
+import SwiftUI
+
+/// The document being made for one visit.
+struct DocTarget: Identifiable, Equatable {
+    let id = UUID()
+    let type: DocumentType
+    let appointment: Int
+    let patientID: Int
+    let patientName: String
+    /// The visit's day, YYYY-MM-DD.
+    let day: String
+}
+
+/// A finished PDF and what may be done with it.
+struct OutputJob: Identifiable {
+    let id = UUID()
+    var type: DocumentType
+    var patientID: Int
+    var day: String
+    var pdf: Data
+    /// The patient's email address, to start the Email field with.
+    var emailTo = ""
+    /// Set when there is something to fax: who to, and what (which may differ from what the patient gets).
+    var faxTo: Contact?
+    var faxPDF: Data?
+}
+
+/// One line of what was done with a document.
+struct OutputNote: Identifiable {
+    let id = UUID()
+    var text: String
+    var failed = false
+}
+
+/// The documents made from a visit: reads what they need, builds the PDF, and prints, saves, emails,
+/// faxes or files it. Nothing leaves the Mac until one of those buttons is clicked.
+@MainActor
+final class DocumentsModel: ObservableObject {
+    @Published var settings: DocSettings
+    @Published var imported: [DirectoryDoctor]
+
+    // The open document
+    @Published var target: DocTarget?
+    @Published var patient: PatientDemographics?
+    @Published var loading = false
+    @Published var loadError: String?
+    @Published var notice = ""
+    @Published var job: OutputJob?
+
+    // What was done with the finished PDF on screen
+    @Published var notes: [OutputNote] = []
+    @Published var busy = false
+    @Published var savedToChart = false
+    @Published var faxed = false
+
+    let session: Session
+    let letters: LettersModel
+    private var vision: [String: String] = [:]
+    private var doctorName = ""
+
+    init(session: Session, letters: LettersModel) {
+        self.session = session
+        self.letters = letters
+        self.settings = DocSettings.load(from: AppPaths.documents)
+        self.imported = ReferralDirectory.load(from: AppPaths.directory)
+        session.onSignedOut.append { [weak self] in self?.close() }
+    }
+
+    var testMode: Bool { letters.cfg.testMode }
+
+    func saveSettings() { settings.save(to: AppPaths.documents) }
+
+    // MARK: - Files kept in Settings
+
+    private func url(_ file: String) -> URL? {
+        // Only a plain file name inside the Templates folder is ever opened.
+        guard !file.isEmpty, !file.contains("/"), !file.contains("..") else { return nil }
+        return AppPaths.templates.appendingPathComponent(file)
+    }
+
+    func data(_ file: String) -> Data? { url(file).flatMap { try? Data(contentsOf: $0) } }
+
+    /// Copies a chosen file into the Templates folder and returns the name it was stored under.
+    func store(_ source: URL) -> String? {
+        let ext = source.pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }
+        let name = UUID().uuidString + "." + (ext.isEmpty ? "pdf" : ext)
+        do {
+            try FileManager.default.copyItem(at: source, to: AppPaths.templates.appendingPathComponent(name))
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    /// A newly chosen form, with each field matched to the variable its name suggests.
+    func newTemplate(from source: URL, label: String) -> TemplateFile? {
+        guard let name = store(source), let pdf = data(name) else { return nil }
+        var mapping: [String: String] = [:]
+        for field in DocPDF.fieldNames(of: pdf) {
+            if let key = FormVariables.guess(field: field) { mapping[field] = key }
+        }
+        return TemplateFile(label: label, file: name, mapping: mapping)
+    }
+
+    func fieldNames(_ t: TemplateFile) -> [String] { data(t.file).map { DocPDF.fieldNames(of: $0) } ?? [] }
+
+    // MARK: - The referral directory
+
+    var pool: [DirectoryDoctor] { ReferralDirectory.pool(imported: imported, book: letters.book.contacts) }
+
+    /// Reads a CSV list of doctors into the directory. Returns what to tell the person.
+    func importDoctors(from url: URL, group: String) -> String {
+        guard let data = try? Data(contentsOf: url) else { return "The file could not be read." }
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            return "The file is not text. Save the spreadsheet as CSV first."
+        }
+        let found = ReferralDirectory.parse(csv: text, group: group)
+        guard !found.isEmpty else {
+            return "No doctors were found. The first row must name the columns (Name, Specialty, Group, Phone, Fax, Address, City, Zip)."
+        }
+        imported = ReferralDirectory.merge(imported, adding: found)
+        ReferralDirectory.save(imported, to: AppPaths.directory)
+        return "Read \(found.count) doctors. The directory now holds \(imported.count)."
+    }
+
+    func clearImported() {
+        imported = []
+        ReferralDirectory.save(imported, to: AppPaths.directory)
+    }
+
+    // MARK: - Opening a document
+
+    func open(_ type: DocumentType, appointment: Int, patientID: Int, patientName: String, day: String) {
+        resetOutput()
+        patient = nil
+        loadError = nil
+        notice = ""
+        vision = [:]
+        target = DocTarget(type: type, appointment: appointment, patientID: patientID, patientName: patientName, day: day)
+    }
+
+    func close() {
+        target = nil
+        patient = nil
+        job = nil
+        resetOutput()
+    }
+
+    private func resetOutput() {
+        job = nil
+        notes = []
+        busy = false
+        savedToChart = false
+        faxed = false
+    }
+
+    /// Reads the patient's details (and, for forms that use them, the note's vision fields).
+    func load() async {
+        guard let wanted = target else { return }
+        loading = true
+        loadError = nil
+        defer { if target == wanted { loading = false } }
+        do {
+            let p = try await letters.api.demographics(patient: wanted.patientID)
+            var found: [String: String] = [:]
+            var problem = ""
+            if wanted.type.usesVision {
+                do {
+                    let values = try await letters.api.noteValues(appointment: wanted.appointment)
+                    let filled = values.filter { !$0.value.isEmpty }
+                    try await letters.catalog.resolve(filled.map { $0.fieldID }, api: letters.api)
+                    let named = filled.compactMap { v in letters.catalog.field(v.fieldID).map { (name: $0.name, value: v.value) } }
+                    found = FormVariables.vision(note: named, names: settings.visionFields)
+                    let missing = FormVariables.vision.filter { found[$0] == nil }
+                    if !missing.isEmpty {
+                        problem = "Not found in this visit's note: \(missing.joined(separator: ", ")). Those boxes are left empty."
+                    }
+                } catch {
+                    problem = "The note could not be read, so the vision boxes are left empty. " + session.describe(error)
+                }
+            }
+            let visit = try? await letters.api.visit(wanted.appointment)
+            let doctor = await letters.doctorName(visit?.doctorID)
+            guard target == wanted else { return }
+            patient = p
+            vision = found
+            doctorName = doctor
+            notice = problem
+        } catch {
+            if target == wanted { loadError = session.describe(error) }
+        }
+    }
+
+    // MARK: - Building the PDF
+
+    private var practiceLines: [String] {
+        letters.cfg.letter.practiceLines.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private func render(_ letter: PlainLetter) -> Data {
+        DocPDF.letter(letter, letterhead: settings.letterheadFile.isEmpty ? nil : url(settings.letterheadFile),
+                      signature: settings.signatureFile.isEmpty ? nil : url(settings.signatureFile))
+    }
+
+    private func finish(_ pdf: Data, faxTo: Contact? = nil, faxPDF: Data? = nil) {
+        guard let t = target, let p = patient else { return }
+        resetOutput()
+        guard pdf.count > 200 else {
+            notes = [OutputNote(text: "The PDF could not be made.", failed: true)]
+            return
+        }
+        job = OutputJob(type: t.type, patientID: p.id, day: t.day, pdf: pdf, emailTo: p.email, faxTo: faxTo, faxPDF: faxPDF)
+    }
+
+    func makeWorkExcuse() {
+        guard let t = target, let p = patient else { return }
+        finish(render(ShortLetters.workExcuse(patientName: p.fullName, visitDay: t.day, letter: letters.cfg.letter,
+                                             docs: settings, today: Date())))
+    }
+
+    /// Two other doctors of the primary's specialty, near the patient where possible, from the same filtered list.
+    func alternates(for primary: DirectoryDoctor, among list: [DirectoryDoctor]) -> [DirectoryDoctor] {
+        var rng = SystemRandomNumberGenerator()
+        return ReferralDirectory.alternates(primary: primary, pool: list, patientCity: patient?.city ?? "",
+                                            patientZip: patient?.zip ?? "", using: &rng)
+    }
+
+    func makeReferral(primary: DirectoryDoctor, alternates: [DirectoryDoctor], reason: String) {
+        guard let p = patient else { return }
+        let forPatient = ShortLetters.referralForPatient(patient: p, primary: primary, alternates: alternates,
+                                                        letter: letters.cfg.letter, docs: settings, today: Date())
+        let fax = ShortLetters.referralFax(patient: p, primary: primary, reason: reason,
+                                           letter: letters.cfg.letter, docs: settings, today: Date())
+        finish(render(forPatient), faxTo: primary.contact, faxPDF: render(fax))
+    }
+
+    func makeForm(choice: FormChoice?) {
+        guard let t = target, let p = patient else { return }
+        guard let template = settings.template(for: t.type.id, choice: choice), let pdf = data(template.file) else {
+            resetOutput()
+            notes = [OutputNote(text: "No form has been added for \(t.type.title) yet. Add the PDF in Settings > Documents.", failed: true)]
+            return
+        }
+        let variables = FormVariables.values(patient: p, visitDay: t.day, today: Date(), doctorName: doctorName,
+                                             practiceName: letters.cfg.letter.practiceName, practiceLines: practiceLines,
+                                             vision: vision, choice: choice)
+        finish(DocPDF.fill(pdf, values: template.fieldValues(variables)) ?? Data())
+        if job != nil && template.mapping.isEmpty {
+            notes = [OutputNote(text: "This PDF has no fillable fields matched to the patient's details, so it is shown as it is. Match its fields in Settings > Documents.")]
+        }
+    }
+
+    func makeHandouts(_ ids: Set<UUID>) {
+        let chosen = settings.handouts.filter { ids.contains($0.id) }
+        finish(DocPDF.join(chosen.compactMap { data($0.file) }))
+    }
+
+    /// A PDF made elsewhere in the app (the referrer letter), to print, save, email or file.
+    func present(_ pdf: Data, type: DocumentType, patientID: Int, day: String, emailTo: String) {
+        resetOutput()
+        job = OutputJob(type: type, patientID: patientID, day: day, pdf: pdf, emailTo: emailTo)
+    }
+
+    // MARK: - What can be done with it
+
+    private func say(_ text: String, failed: Bool = false) { notes.append(OutputNote(text: text, failed: failed)) }
+
+    func printOut() async {
+        guard let j = job else { return }
+        guard DocPDF.printPDF(j.pdf) else { return }
+        say("Sent to the printer.")
+        if j.type.chartOnPrint && j.type.offersChart && !savedToChart { await saveToChart() }
+    }
+
+    func savePDF() {
+        guard let j = job else { return }
+        if let url = DocPDF.save(j.pdf, suggestedName: j.type.fileName) { say("Saved as \(url.lastPathComponent).") }
+    }
+
+    /// Files the PDF in the patient's chart (Documents). Done once for each PDF.
+    func saveToChart() async {
+        guard let j = job, j.type.offersChart, !savedToChart, !busy else { return }
+        if testMode {
+            say("TEST MODE: would save to the chart as \"\(j.type.title)\". Nothing was uploaded.")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await letters.api.uploadDocument(patient: j.patientID, doctor: Int(letters.cfg.doctorID),
+                                                    date: Days.iso(Date()), description: j.type.title,
+                                                    filename: j.type.fileName, pdf: j.pdf)
+            savedToChart = true
+            say("Saved to the chart as \"\(j.type.title)\".")
+        } catch {
+            say("Not saved to the chart: " + session.describe(error), failed: true)
+        }
+    }
+
+    /// The Google account must be the one mail is sent from. nil when it is; otherwise what is wrong.
+    private func senderProblem() async -> String? {
+        let cfg = letters.cfg
+        let sender = cfg.faxFrom.trimmingCharacters(in: .whitespaces).lowercased()
+        guard let signedInAs = await session.mail.signedInEmail()?.lowercased() else {
+            return "This Mac is not signed in to Google (Settings > Sign-In)."
+        }
+        guard signedInAs == sender || cfg.faxFromIsAlias else {
+            return "Google is signed in as a different address than the sender in Settings."
+        }
+        return nil
+    }
+
+    func email(to typed: String) async {
+        guard let j = job, !busy else { return }
+        guard let to = Outbound.emailAddress(typed) else {
+            say("Not emailed: that is not a valid email address.", failed: true)
+            return
+        }
+        if testMode {
+            say("TEST MODE: would email \(j.type.title) to \(to). Nothing was sent.")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        if let problem = await senderProblem() {
+            say("Not emailed: " + problem, failed: true)
+            return
+        }
+        let mime = Outbound.mime(from: letters.cfg.faxFrom, to: to,
+                                 subject: settings.emailSubject.isEmpty ? "Document" : settings.emailSubject,
+                                 body: settings.emailBody, attachments: [(name: j.type.fileName, pdf: j.pdf)],
+                                 boundary: "FDA-\(UUID().uuidString)")
+        do {
+            _ = try await session.mail.send(mime: mime)
+            say("Emailed to \(to).")
+        } catch {
+            say("Not emailed: " + session.describe(error), failed: true)
+        }
+    }
+
+    /// Faxes the referral request to the doctor the patient is referred to. Once for each PDF.
+    func fax() async {
+        guard let j = job, let who = j.faxTo, let pdf = j.faxPDF, !faxed, !busy else { return }
+        let cfg = letters.cfg
+        let name = who.name.isEmpty ? "the doctor" : who.name
+        guard let realTo = FaxRouter.address(fax: who.fax, domain: cfg.faxDomain) else {
+            say("Not faxed: \(name) has no ten-digit fax number on record.", failed: true)
+            return
+        }
+        let testTo = FaxRouter.address(fax: cfg.faxTestNumber, domain: cfg.faxDomain)
+        if cfg.testMode && testTo == nil {
+            say("TEST MODE: would fax the referral request to \(name) at \(FaxNumber.pretty(who.fax)). Nothing was sent.")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        if let problem = await senderProblem() {
+            say("Not faxed: " + problem, failed: true)
+            return
+        }
+        let subject = cfg.faxSubject.trimmingCharacters(in: .whitespaces)
+        let mime = FaxRouter.mime(from: cfg.faxFrom, to: cfg.testMode ? (testTo ?? realTo) : realTo,
+                                  subject: subject.isEmpty ? "Letter" : subject, pdf: pdf,
+                                  boundary: "FDA-\(UUID().uuidString)")
+        do {
+            _ = try await session.mail.send(mime: mime)
+            faxed = true
+            say(cfg.testMode ? "TEST MODE: the referral request for \(name) went to the test fax number instead."
+                             : "Referral request handed to Nextiva for faxing to \(name).")
+        } catch let e as MailError {
+            // With no answer from Gmail it may have gone out; do not offer to send it again from here.
+            if case .unknownOutcome = e { faxed = true }
+            say("Not faxed: " + e.description, failed: true)
+        } catch {
+            say("Not faxed: " + session.describe(error), failed: true)
+        }
+    }
+}

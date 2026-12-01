@@ -49,8 +49,8 @@ enum Loopback {
                     }
                     let done = found["code"] != nil || found["error"] != nil
                     let body = found["code"] != nil
-                        ? "<h3>Signed in. You can close this tab and go back to Front Desk Assistant.</h3>"
-                        : "<h3>The sign-in did not finish. Go back to Front Desk Assistant and try again.</h3>"
+                        ? "<h3>Signed in. You can close this tab and go back to RetinaOC Assistant.</h3>"
+                        : "<h3>The sign-in did not finish. Go back to RetinaOC Assistant and try again.</h3>"
                     let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                         + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                     conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })
