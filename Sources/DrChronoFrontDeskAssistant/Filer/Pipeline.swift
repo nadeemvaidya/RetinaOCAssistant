@@ -223,11 +223,12 @@ final class Pipeline {
     // MARK: fax
 
     private func notFaxed(_ job: Job, _ reason: String) {
-        log(.review, "File \(job.ref): NOT faxed - \(reason)")
+        log(.review, "File \(job.ref): NOT sent - \(reason)")
         job.notFaxed.append(reason)
     }
 
-    /// Emails the whole PDF to Nextiva's fax address for the one surgery center named in it.
+    /// Sends the whole PDF to the one surgery center named in it, the way Settings says for that center:
+    /// by fax (an email to Nextiva's fax address) or as an email attachment to the center's own address.
     private func sendFax(_ job: Job, text: String) async {
         let cfg = job.cfg
         let found = FaxRouter.matches(text: text, recipients: cfg.faxRecipients)
@@ -238,44 +239,53 @@ final class Pipeline {
             return
         }
         let center = found[0]
-        guard var to = FaxRouter.address(fax: center.fax, domain: cfg.faxDomain) else {
-            notFaxed(job, "the fax number saved for \(center.name) is not a ten-digit number")
+        let byEmail = center.delivery == .email
+        guard var to = FaxRouter.destination(for: center, domain: cfg.faxDomain) else {
+            notFaxed(job, byEmail
+                ? "the email address saved for \(center.name) is not a valid address"
+                : "the fax number saved for \(center.name) is not a ten-digit number")
             return
         }
         var testNote = ""
+        var asFax = !byEmail
         if cfg.testMode {
+            // In test mode nothing reaches a surgery center, whichever way it is normally sent.
             guard let test = FaxRouter.address(fax: cfg.faxTestNumber, domain: cfg.faxDomain) else {
-                log(.simulated, "TEST MODE - File \(job.ref): would fax to \(center.name)")
+                log(.simulated, "TEST MODE - File \(job.ref): would \(byEmail ? "email" : "fax") to \(center.name)")
                 return
             }
             to = test
+            asFax = true
             testNote = " (TEST MODE: sent to the test fax number instead)"
         }
-        let key = "\(job.sha)|fax|\(to)"
+        let key = "\(job.sha)|\(asFax ? "fax" : "email")|\(to.lowercased())"
         if store.done(key) != nil { return }
 
-        // Nextiva accepts faxes only from the fax user's own address, so the sender must be that account.
+        // Nextiva accepts faxes only from the fax user's own address, and Gmail keeps a From address only
+        // when it is the account itself or one of its aliases, so the sender must be that account.
         let sender = cfg.faxFrom.trimmingCharacters(in: .whitespaces).lowercased()
         let signedIn = (await mail.signedInEmail() ?? "").lowercased()
         guard !signedIn.isEmpty else {
             notFaxed(job, "this Mac is not signed in to Google (Settings)")
             return
         }
-        // Gmail keeps a From address only when it is the account itself or one of its verified
-        // "Send mail as" aliases; anything else it silently replaces, and Nextiva would then refuse the fax.
+        // Anything else Gmail silently replaces, and Nextiva would then refuse the fax.
         guard signedIn == sender || cfg.faxFromIsAlias else {
-            notFaxed(job, "Google is signed in as a different address than the fax sender in Settings (if that address is an alias of this account, say so in Settings)")
+            notFaxed(job, "Google is signed in as a different address than the sender in Settings (if that address is an alias of this account, say so in Settings)")
             return
         }
         let subject = cfg.faxSubject.trimmingCharacters(in: .whitespaces)
-        let mime = FaxRouter.mime(from: cfg.faxFrom, to: to, subject: subject.isEmpty ? "Fax" : subject,
-                                  pdf: job.data, boundary: "ChartFiler-\(UUID().uuidString)")
+        let mime = FaxRouter.mime(from: cfg.faxFrom, to: to, subject: subject.isEmpty ? "Surgical Forms" : subject,
+                                  pdf: job.data, body: asFax ? "" : cfg.emailBody.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  boundary: "ChartFiler-\(UUID().uuidString)")
         do {
             let id = try await mail.send(mime: mime)
             store.markDone(key, id)
-            log(.ok, "File \(job.ref): emailed to Nextiva for faxing to \(center.name)\(testNote) (Gmail message \(id))")
+            log(.ok, asFax
+                ? "File \(job.ref): emailed to Nextiva for faxing to \(center.name)\(testNote) (Gmail message \(id))"
+                : "File \(job.ref): emailed to \(center.name) (Gmail message \(id))")
         } catch {
-            notFaxed(job, "the email to Nextiva was not sent - " + ((error as? MailError)?.description ?? "unexpected problem"))
+            notFaxed(job, "the email \(asFax ? "to Nextiva " : "")was not sent - " + ((error as? MailError)?.description ?? "unexpected problem"))
         }
     }
 

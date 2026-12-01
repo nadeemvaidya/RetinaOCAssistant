@@ -117,14 +117,14 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(open.isEmpty ? "Everything was filed."
-                     : "\(open.count) item(s) from this Mac need you: upload, process or fax them by hand.")
+                     : "\(open.count) item(s) from this Mac need you: upload, process or send them by hand.")
                 Spacer()
                 Button("Open Filed Successfully") { model.openFiledFolder() }
             }
             List(open) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(item.unfiled != false ? "NOT FILED" : (item.kind == "Fax" ? "NOT FAXED" : "FILED - TASK MISSING"))
+                        Text(item.unfiled != false ? "NOT FILED" : (item.kind == "Fax" ? "NOT SENT" : "FILED - TASK MISSING"))
                             .font(.caption).bold()
                             .foregroundColor(item.unfiled != false ? .red : .orange)
                         Text(item.kind).bold()

@@ -23,7 +23,15 @@ public enum FaxRouter {
             return !found.contains { key($0.name) != k && key($0.name).contains(k) }
         }
         var seen = Set<String>()
-        return longest.filter { seen.insert(digits($0.fax)).inserted }
+        return longest.filter { seen.insert(sameDestination($0)).inserted }
+    }
+
+    /// Entries that would send to the same place count once.
+    private static func sameDestination(_ r: FaxRecipient) -> String {
+        switch r.delivery {
+        case .fax: return "fax:" + digits(r.fax)
+        case .email: return "email:" + r.email.trimmingCharacters(in: .whitespaces).lowercased()
+        }
     }
 
     static func digits(_ s: String) -> String { s.filter { $0 >= "0" && $0 <= "9" } }
@@ -38,6 +46,25 @@ public enum FaxRouter {
         return "1\(d)@\(host)"
     }
 
+    /// A plain email address (one @, a dotted domain, no spaces), trimmed; nil when it is not one.
+    public static func emailAddress(_ s: String) -> String? {
+        let a = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = a.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, a.allSatisfy({ $0.isASCII && !$0.isWhitespace }),
+              !a.contains(where: { "<>,;:\"()[]\\".contains($0) }) else { return nil }
+        let labels = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }), (labels.last?.count ?? 0) >= 2 else { return nil }
+        return a
+    }
+
+    /// Where this recipient's forms are emailed: Nextiva's fax address for a fax, the address itself for an email.
+    public static func destination(for r: FaxRecipient, domain: String) -> String? {
+        switch r.delivery {
+        case .fax: return address(fax: r.fax, domain: domain)
+        case .email: return emailAddress(r.email)
+        }
+    }
+
     private static func header(_ s: String) -> String {
         // Header values stay on one line; anything that is not plain ASCII is encoded.
         let oneLine = s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
@@ -45,11 +72,12 @@ public enum FaxRouter {
         return "=?UTF-8?B?\(Data(oneLine.utf8).base64EncodedString())?="
     }
 
-    /// The email that carries the fax: an empty body and the PDF as the only attachment.
+    /// The email that carries the forms: the PDF as the only attachment. The body is empty for a fax
+    /// (Nextiva would fax any text as a cover page) and a short fixed line for an email to a person.
     /// Nextiva refuses attachments whose file name has special characters, so the name is fixed and plain
     /// (which also keeps patient names out of the email).
     public static func mime(from: String, to: String, subject: String, pdf: Data,
-                            attachmentName: String = "SurgicalForms.pdf", boundary: String) -> Data {
+                            attachmentName: String = "SurgicalForms.pdf", body: String = "", boundary: String) -> Data {
         var head = ""
         head += "From: \(header(from))\r\n"
         head += "To: \(header(to))\r\n"
@@ -57,7 +85,15 @@ public enum FaxRouter {
         head += "MIME-Version: 1.0\r\n"
         head += "Content-Type: multipart/mixed; boundary=\"\(boundary)\"\r\n\r\n"
         head += "--\(boundary)\r\n"
-        head += "Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n\r\n"
+        if body.isEmpty {
+            head += "Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n\r\n"
+        } else {
+            let text = Data(body.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n").utf8)
+            head += "Content-Type: text/plain; charset=\"UTF-8\"\r\n"
+            head += "Content-Transfer-Encoding: base64\r\n\r\n"
+            head += text.base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+            head += "\r\n"
+        }
         head += "--\(boundary)\r\n"
         head += "Content-Type: application/pdf; name=\"\(attachmentName)\"\r\n"
         head += "Content-Disposition: attachment; filename=\"\(attachmentName)\"\r\n"

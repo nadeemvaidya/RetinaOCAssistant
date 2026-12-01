@@ -302,8 +302,8 @@ final class FilerModel: ObservableObject {
                               body: "Open Chart Filer to confirm it before it is saved to the chart.")
             }
             if outcome.unfaxed > 0 {
-                Notifier.post(title: "A PDF was not faxed",
-                              body: "Open Chart Filer to see why, then fax it by hand.")
+                Notifier.post(title: "A PDF was not sent to the surgery center",
+                              body: "Open Chart Filer to see why, then fax or email it by hand.")
             }
             if outcome.unfiled > 0 {
                 Notifier.post(title: "A PDF could not be filed",

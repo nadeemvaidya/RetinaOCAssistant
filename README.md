@@ -141,17 +141,24 @@ Only its sign-in and its settings screen moved (to the Settings window).
 
 ### The fax folder (surgery centers)
 
-A second folder. A PDF saved in it is **faxed to the surgery center named in it and filed in the chart
-as well**. The two do not depend on each other.
+A second folder. A PDF saved in it is **sent to the surgery center named in it, by fax or by email, and
+filed in the chart as well**. The two do not depend on each other.
 
-* **Recipients** are in Settings > Chart Filer: a name exactly as it is printed on the forms (for example
-  `Barranca Surgery Center`) and a fax number. Add as many as you need.
+* **Surgery centers** are in Settings > Chart Filer, under "Surgery centers: fax or email": a name exactly
+  as it is printed on the forms (for example `Barranca Surgery Center`), a **Fax / Email** switch, and
+  the fax number or the email address. Add as many as you need; each center has its own choice.
 * **Routing**: the PDF's text (OCR for scans) is searched for each name, ignoring case, spacing and line
-  breaks. Exactly one center named: the whole PDF is emailed to `1<number>@nextivafax.com`, from the
-  "Send from" address, with the subject `Surgical Forms`, an empty body, and the PDF attached as
-  `SurgicalForms.pdf` (Nextiva refuses attachment names with special characters).
-* **No center named, or more than one**: nothing is faxed, the PDF is still filed, a notification says
-  "A PDF was not faxed", and the Not Filed tab shows it as NOT FAXED.
+  breaks. Exactly one center must be named.
+* **Fax**: the whole PDF is emailed to `1<number>@nextivafax.com`, from the "Send from" address, with the
+  subject `Surgical Forms`, an empty body, and the PDF attached as `SurgicalForms.pdf` (Nextiva refuses
+  attachment names with special characters).
+* **Email**: the same PDF, with the same subject and attachment name, is sent straight to the center's
+  address with a short text ("Please find the surgical forms attached.", editable in Settings). The
+  subject, the text and the attachment name carry no patient details; keep it that way, and email only
+  centers that have agreed to receive forms by email.
+* **No center named, more than one, or a number or address that is not valid**: nothing is sent, the PDF
+  is still filed, a notification says "A PDF was not sent to the surgery center", and the Not Filed tab
+  shows it as NOT SENT.
 * **Filing**: in the chart as `Surgical Forms`, tagged `surgical forms`.
 * **Sending** uses Gmail with Google's own sign-in. The app asks for one Gmail permission, sending;
   it cannot read mail. It sends when Google is signed in as the "Send from" address, or as an account
@@ -160,8 +167,8 @@ as well**. The two do not depend on each other.
   fax sent by hand from Gmail with From set to the alias.
 * **"Sent" means the email was handed to Gmail.** Whether the fax went through is reported by Nextiva,
   by email to the sender, as it is when you fax by hand.
-* **Test mode**: faxes are only simulated, unless you enter a test fax number in Settings > Sign-In; then they go
-  to that number instead of the surgery center.
+* **Test mode**: nothing reaches a surgery center, by fax or by email. Sending is only simulated, unless
+  you enter a test fax number in Settings > Sign-In; then everything goes to that number instead.
 
 
 ### Google setup (once, also used by the letters)

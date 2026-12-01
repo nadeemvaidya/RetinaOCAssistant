@@ -1,16 +1,37 @@
 import Foundation
 
-/// A place faxes can be sent, such as a surgery center.
+/// A place the surgical forms can be sent, such as a surgery center: by fax or by email.
 public struct FaxRecipient: Codable, Equatable, Identifiable {
+    public enum Delivery: String, Codable, CaseIterable {
+        case fax, email
+    }
+
     public var id = UUID()
     /// The name as it is printed on the forms, e.g. "Barranca Surgery Center".
     public var name = ""
     public var fax = ""
+    /// Where the forms go when `delivery` is `.email`.
+    public var email = ""
+    public var delivery: Delivery = .fax
 
     public init() {}
 
     public init(name: String, fax: String) {
         self.name = name; self.fax = fax
+    }
+
+    public init(name: String, email: String) {
+        self.name = name; self.email = email; self.delivery = .email
+    }
+
+    // Every key is optional, so a list saved before email delivery existed still loads (as fax).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        fax = try c.decodeIfPresent(String.self, forKey: .fax) ?? ""
+        email = try c.decodeIfPresent(String.self, forKey: .email) ?? ""
+        delivery = (try? c.decodeIfPresent(Delivery.self, forKey: .delivery)) ?? .fax
     }
 }
 
@@ -38,6 +59,8 @@ public struct Config: Codable, Equatable {
     /// verified "Send mail as" alias in Gmail.
     public var faxFromIsAlias = false
     public var faxSubject = "Surgical Forms"
+    /// The text of an email sent straight to a surgery center. Never put patient details here.
+    public var emailBody = "Please find the surgical forms attached."
     public var faxDomain = "nextivafax.com"
     public var faxTags = ["surgical forms"]
     /// In test mode faxes go to this number instead of the surgery center. Empty = faxes are only simulated.
@@ -62,6 +85,7 @@ public struct Config: Codable, Equatable {
         faxFrom = try c.decodeIfPresent(String.self, forKey: .faxFrom) ?? "admin@retinaoc.com"
         faxFromIsAlias = try c.decodeIfPresent(Bool.self, forKey: .faxFromIsAlias) ?? false
         faxSubject = try c.decodeIfPresent(String.self, forKey: .faxSubject) ?? "Surgical Forms"
+        emailBody = try c.decodeIfPresent(String.self, forKey: .emailBody) ?? "Please find the surgical forms attached."
         faxDomain = try c.decodeIfPresent(String.self, forKey: .faxDomain) ?? "nextivafax.com"
         faxTags = try c.decodeIfPresent([String].self, forKey: .faxTags) ?? ["surgical forms"]
         faxTestNumber = try c.decodeIfPresent(String.self, forKey: .faxTestNumber) ?? ""

@@ -57,14 +57,35 @@ struct FilerSettingsTab: View {
                             }
                             Button("Choose...") { model.chooseFaxFolder() }.disabled(model.watching)
                         }
-                        Text("A PDF saved here is faxed to the surgery center whose name is printed in it, and filed in the chart as well. If no listed center (or more than one) is named, it is filed but not faxed, and you are told.")
+                        Text("A PDF saved here is sent to the surgery center whose name is printed in it, and filed in the chart as well. If no listed center (or more than one) is named, it is filed but not sent, and you are told.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+
+                GroupBox("Surgery centers: fax or email") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Choose for each surgery center how its forms are sent.")
                             .font(.caption).foregroundColor(.secondary)
                         ForEach($model.cfg.faxRecipients) { $r in
                             HStack {
                                 TextField("Name as printed on the forms", text: $r.name)
-                                TextField("Fax number", text: $r.fax).frame(width: 150)
-                                Text(FaxRouter.address(fax: r.fax, domain: model.cfg.faxDomain) ?? "not a 10-digit number")
-                                    .font(.caption).foregroundColor(.secondary).frame(width: 220, alignment: .leading)
+                                Picker("Send by", selection: $r.delivery) {
+                                    Text("Fax").tag(FaxRecipient.Delivery.fax)
+                                    Text("Email").tag(FaxRecipient.Delivery.email)
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .frame(width: 120)
+                                if r.delivery == .email {
+                                    TextField("Email address", text: $r.email).frame(width: 230)
+                                    Text(FaxRouter.emailAddress(r.email) == nil ? "not a valid address" : "")
+                                        .font(.caption).foregroundColor(.orange).frame(width: 140, alignment: .leading)
+                                } else {
+                                    TextField("Fax number", text: $r.fax).frame(width: 150)
+                                    Text(FaxRouter.address(fax: r.fax, domain: model.cfg.faxDomain) ?? "not a 10-digit number")
+                                        .font(.caption).foregroundColor(.secondary).frame(width: 220, alignment: .leading)
+                                }
                                 Button("Remove") { model.cfg.faxRecipients.removeAll { $0.id == r.id } }
                             }
                         }
@@ -73,7 +94,11 @@ struct FilerSettingsTab: View {
                             Text("Email subject")
                             TextField("subject", text: $model.cfg.faxSubject).frame(width: 220)
                         }
-                        Text("Faxes are sent from \(model.cfg.faxFrom) through the Google account on the Sign-In tab. In test mode they go to the test fax number there instead, or are only simulated when it is blank.")
+                        HStack {
+                            Text("Text of an email to a center")
+                            TextField("Please find the surgical forms attached.", text: $model.cfg.emailBody)
+                        }
+                        Text("Fax: the PDF is emailed to Nextiva, which faxes it to the number. Email: the PDF is sent as an attachment (SurgicalForms.pdf) straight to the center's address, with the text above. Keep patient details out of the subject and the text, and email only centers that have agreed to receive forms that way. Both are sent from \(model.cfg.faxFrom) through the Google account on the Sign-In tab. In test mode everything goes to the test fax number there instead, or is only simulated when it is blank.")
                             .font(.caption).foregroundColor(.secondary)
                     }
                     .padding(6)

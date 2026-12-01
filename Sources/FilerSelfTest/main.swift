@@ -198,6 +198,28 @@ expect(FaxRouter.matches(text: "Some other facility", recipients: centers).isEmp
 expect(FaxRouter.address(fax: "(949) 555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from a 10-digit number")
 expect(FaxRouter.address(fax: "1-949-555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from an 11-digit number")
 expect(FaxRouter.address(fax: "555-0101", domain: "nextivafax.com") == nil, "a short fax number is refused")
+expect(FaxRouter.emailAddress("  forms@barrancasurgery.example ") == "forms@barrancasurgery.example", "email address is trimmed and accepted")
+expect(FaxRouter.emailAddress("forms@barranca") == nil && FaxRouter.emailAddress("forms barranca@x.example") == nil
+       && FaxRouter.emailAddress("a@b@c.example") == nil && FaxRouter.emailAddress("") == nil, "a malformed email address is refused")
+let byEmail = FaxRecipient(name: "Harbor View Surgery Center", email: "Forms@HarborView.example")
+expect(FaxRouter.destination(for: byEmail, domain: "nextivafax.com") == "Forms@HarborView.example", "an email center is sent to its own address")
+expect(FaxRouter.destination(for: centers[0], domain: "nextivafax.com") == "19495550101@nextivafax.com", "a fax center is sent to Nextiva")
+expect(FaxRouter.destination(for: FaxRecipient(name: "No Address Center", email: ""), domain: "nextivafax.com") == nil, "an email center with no address is refused")
+// A fax number left over on a center that was switched to email is ignored, and the other way round.
+var switched = centers[0]
+switched.delivery = .email
+switched.email = "or@barranca.example"
+expect(FaxRouter.destination(for: switched, domain: "nextivafax.com") == "or@barranca.example", "a center switched to email uses the email address")
+expect(FaxRouter.matches(text: "Barranca Surgery Center", recipients: [centers[0], switched]).count == 2, "the same center by fax and by email are two destinations")
+expect(FaxRouter.matches(text: "Harbor View Surgery Center", recipients: [byEmail, FaxRecipient(name: "Harbor View Surgery Center", email: "forms@harborview.example ")]).count == 1,
+       "two entries with the same email address count once")
+// A list saved before email delivery existed still loads, as fax.
+let oldList = Data(#"[{"id":"6B1F2A00-0000-4000-8000-000000000001","name":"Barranca Surgery Center","fax":"9495550101"}]"#.utf8)
+let loaded = (try? JSONDecoder().decode([FaxRecipient].self, from: oldList)) ?? []
+expect(loaded.count == 1 && loaded.first?.delivery == .fax && loaded.first?.email == "" && loaded.first?.fax == "9495550101", "an older surgery-center list loads as fax")
+let roundTrip = (try? JSONDecoder().decode(FaxRecipient.self, from: JSONEncoder().encode(byEmail)))
+expect(roundTrip == byEmail, "an email center survives saving and loading")
+expect(Config().emailBody == "Please find the surgical forms attached.", "default email text")
 let pdfBytes = Data("%PDF-1.4 test".utf8)
 let email = String(data: FaxRouter.mime(from: "admin@example.com", to: "19495550101@nextivafax.com", subject: "Surgical Forms",
                                         pdf: pdfBytes, boundary: "B1"), encoding: .utf8) ?? ""
@@ -205,6 +227,15 @@ expect(email.contains("From: admin@example.com\r\n") && email.contains("To: 1949
        && email.contains("Subject: Surgical Forms\r\n"), "fax email: sender, recipient, subject")
 expect(email.contains("filename=\"SurgicalForms.pdf\"") && email.contains(pdfBytes.base64EncodedString())
        && email.hasSuffix("--B1--\r\n"), "fax email: the PDF is attached under a plain file name")
+expect(email.contains("Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n\r\n--B1\r\n"), "fax email: the body is empty, so Nextiva adds no cover page")
+let note = "Please find the surgical forms attached.\nThank you, Retina OC \u{2013} front desk"
+let direct = String(data: FaxRouter.mime(from: "admin@example.com", to: "forms@harborview.example", subject: "Surgical Forms",
+                                         pdf: pdfBytes, body: note, boundary: "B2"), encoding: .utf8) ?? ""
+expect(direct.contains("To: forms@harborview.example\r\n") && direct.contains("filename=\"SurgicalForms.pdf\"")
+       && direct.hasSuffix("--B2--\r\n"), "direct email: recipient and attachment")
+let encodedNote = Data(note.replacingOccurrences(of: "\n", with: "\r\n").utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+expect(direct.contains("Content-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encodedNote + "\r\n--B2\r\n"),
+       "direct email: the text is carried safely, accents and line breaks included")
 
 // MARK: insurance cards
 
