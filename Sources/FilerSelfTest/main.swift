@@ -327,6 +327,14 @@ do {
             expect(DuplicateCheck.possible(d, sameDOB: others).map { $0.id } == [1, 3, 4],
                    "new patient: same birthday with a similar first or last name is a possible duplicate")
             expect(DuplicateCheck.possible(d, sameDOB: [others[1]]).isEmpty, "new patient: a different person born the same day is not")
+            let namesakes = [PatientRecord(id: 5, doctor: 9, first: "Jane", last: "Doe", dob: "1957-01-01"),
+                             PatientRecord(id: 6, doctor: 9, first: "Jane", last: "Doe", dob: "1955-03-07"),
+                             PatientRecord(id: 7, doctor: 9, first: "Jane", last: "Doe", dob: "1944-12-31"),
+                             PatientRecord(id: 8, doctor: 9, first: "Jane", last: "Doe", dob: "")]
+            expect(DuplicateCheck.sameNameTooClose(d, named: namesakes).map { $0.id } == [6, 8],
+                   "new patient: a namesake born within five years, or with no date on file, may be the same person")
+            expect(DuplicateCheck.sameNameTooClose(d, named: [namesakes[0], namesakes[2]]).isEmpty,
+                   "new patient: namesakes born more than five years away are other people")
         }
     }
     expect(NewPatientFinder.sex(in: "Gender: Male") == "Male" && NewPatientFinder.sex(in: "Sex: M\nSex: F") == nil

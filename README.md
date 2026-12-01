@@ -15,7 +15,7 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
 | Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (177 checks, including the visit documents: form variables, the referral directory, the short letters) |
-| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (127 checks) |
+| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (129 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
 | Screens | Type-checked on Linux against a loose stand-in for SwiftUI, which checks that they use the app's own code correctly but not Apple's exact rules |
@@ -201,11 +201,11 @@ folder) gives a patient's **name, date of birth and sex**, and no patient in DrC
 
 Limits, on purpose:
 
-* **Possible duplicate**: if a patient with the same date of birth has a similar first or last name (a
-  spelling a letter or two off, a changed surname), the chart is still made, **no email is sent**, and the
-  task is titled as a possible duplicate and lists the chart to compare with.
-* A patient with the same name and a *different* date of birth is not treated as new. The document goes to
-  Not Filed for a person to decide, as before.
+* **Possible duplicate: no chart.** The document goes to Not Filed, naming the chart it may belong to, when
+  * a patient with the same date of birth has a similar first or last name (a spelling a letter or two
+    off, a changed surname), or
+  * a patient with the same name was born within five years of the date on the document (a mistyped date).
+* **Same name, born more than five years apart**: a different person, so the chart is made.
 * The email goes only to an address the document labels as the patient's, or to the single address in the
   document when it is not on a line about the sending office.
 * EOBs, prior authorizations, insurance cards and documents naming several patients never make a chart.

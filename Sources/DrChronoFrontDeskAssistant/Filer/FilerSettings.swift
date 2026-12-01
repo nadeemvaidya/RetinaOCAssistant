@@ -109,13 +109,13 @@ struct FilerSettingsTab: View {
                 GroupBox("New patients") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle("Make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)
-                        Text("Only when the document gives the name, the date of birth and the sex, and no patient has that name. The document is filed in the new chart and a task asks \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients never make a chart.")
+                        Text("Only when the document gives the name, the date of birth and the sex, and nobody in DrChrono could be that person: no patient with a similar name and the same date of birth, and no patient with the same name born within five years of it. A possible duplicate goes to Not Filed instead. The document is filed in the new chart and a task asks \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients never make a chart.")
                             .font(.caption).foregroundColor(.secondary)
                         Toggle("Email the new patient how to book", isOn: $model.cfg.emailNewPatients)
                             .disabled(!model.cfg.createNewPatients)
                         HStack { Text("Subject"); TextField("Subject", text: $model.cfg.newPatientSubject) }
                         HStack { Text("Text"); TextField("Text", text: $model.cfg.newPatientBody) }
-                        Text("Sent only when the document shows an email address that is clearly the patient's, and no existing patient has the same date of birth and a similar name. When there is such a patient the chart is still made, the task says it may be a duplicate, and no email goes out. Keep the patient's name out of the subject and the text.")
+                        Text("Sent only when a chart was made and the document shows an email address that is clearly the patient's. Keep the patient's name out of the subject and the text.")
                             .font(.caption).foregroundColor(.secondary)
                     }
                     .padding(6)

@@ -364,18 +364,20 @@ final class Pipeline {
             //    no chart at all gets a new chart, when it gives enough to make one.
             var known: (patient: PatientRecord, basis: String)?
             var fresh: NewChart?
+            var duplicateOf: [PatientRecord] = []
             if case .confident(let p, let how) = resolutions[i] {
                 known = (p, how)
                 // A chart this app made for this very file, whose filing was cut short before the task:
                 // pick up where it stopped.
                 if store.done("\(job.sha)|newpatient") == String(p.id), store.done("\(job.sha)|newpatient-task") == nil,
                    let d = NewPatientFinder.details(candidate: b.candidate, text: text) {
-                    let sameDay = try await api.patients(dob: d.dob.iso).filter { $0.id != p.id }
-                    fresh = NewChart(patient: p, details: d, lookalikes: DuplicateCheck.possible(d, sameDOB: sameDay))
+                    fresh = NewChart(patient: p, details: d, lookalikes: [])
                 }
             } else if kind == .general && !multi && job.cfg.createNewPatients {
                 do {
-                    fresh = try await newChart(job, candidate: b.candidate, text: text)
+                    let answer = try await newChart(job, candidate: b.candidate, text: text)
+                    fresh = answer.chart
+                    duplicateOf = answer.duplicateOf
                 } catch {
                     if Self.isTransient(error) { throw error }
                     log(.error, "File \(job.ref): a new chart could not be created - \(Self.say(error))")
@@ -386,6 +388,10 @@ final class Pipeline {
                 var why = "the patient could not be identified"
                 var likely: PatientRecord?
                 if case .doubtful(let w, let l) = resolutions[i] { why = w; likely = l }
+                if !duplicateOf.isEmpty {
+                    why = "this may be patient \(duplicateOf.map { String($0.id) }.joined(separator: " or ")) under another spelling or with a mistyped date of birth, so no new chart was made"
+                    likely = duplicateOf.count == 1 ? duplicateOf[0] : nil
+                }
                 fail(job, kind: kind, who + why, patient: likely?.id)
                 continue
             }
@@ -446,36 +452,43 @@ final class Pipeline {
         let lookalikes: [PatientRecord]
     }
 
-    /// Makes a chart for the patient named on a document, when nobody in DrChrono has that name and the
-    /// document gives a name, a date of birth and the sex. nil when it does not apply.
-    private func newChart(_ job: Job, candidate: PatientCandidate, text: String) async throws -> NewChart? {
-        guard let d = NewPatientFinder.details(candidate: candidate, text: text) else { return nil }
-        // Looked up again here, so a chart is made only when no patient has this name at all. A patient
-        // with this name and another date of birth is left for a person to sort out.
+    /// Makes a chart for the patient named on a document that gives a name, a date of birth and the sex,
+    /// when nobody in DrChrono could be that person. When somebody could, no chart is made and they are
+    /// returned as `duplicateOf`, so the document goes to Not Filed for a person to decide.
+    private func newChart(_ job: Job, candidate: PatientCandidate, text: String) async throws
+        -> (chart: NewChart?, duplicateOf: [PatientRecord]) {
+        guard let d = NewPatientFinder.details(candidate: candidate, text: text) else { return (nil, []) }
+        // Looked up again here. A patient with this very name born within five years of the date on the
+        // document may be the same person with a mistyped date; one born further away is someone else.
         let named = try await api.patients(last: candidate.last, first: candidate.first)
             .filter { Resolver.nameMatches($0, candidate) }
-        guard named.isEmpty else { return nil }
         let sameDay = try await api.patients(dob: d.dob.iso)
-        guard !sameDay.contains(where: { Resolver.nameMatches($0, candidate) }) else { return nil }
-        let lookalikes = DuplicateCheck.possible(d, sameDOB: sameDay)
+        // Already in DrChrono under this name and date: nothing to make.
+        guard !sameDay.contains(where: { Resolver.nameMatches($0, candidate) }) else { return (nil, []) }
+        var doubts = DuplicateCheck.sameNameTooClose(d, named: named)
+        for r in DuplicateCheck.possible(d, sameDOB: sameDay) where !doubts.contains(r) { doubts.append(r) }
+        guard doubts.isEmpty else {
+            log(.review, "File \(job.ref): no new chart - possible duplicate of patient \(doubts.map { String($0.id) }.joined(separator: ", "))")
+            return (nil, doubts)
+        }
+        let lookalikes: [PatientRecord] = []
 
         if job.cfg.testMode {
             job.simulated = true
-            log(.simulated, "TEST MODE - File \(job.ref): would create a new patient chart"
-                + (lookalikes.isEmpty ? "" : " (possible duplicate of patient \(lookalikes.map { String($0.id) }.joined(separator: ", ")))"))
-            return nil
+            log(.simulated, "TEST MODE - File \(job.ref): would create a new patient chart")
+            return (nil, [])
         }
         var doctor = job.cfg.doctorID
         if doctor == nil { doctor = try await api.firstDoctorID() }
         guard let owner = doctor else {
             log(.error, "File \(job.ref): no doctor is set for new charts (Settings > Sign-In), so none was created")
-            return nil
+            return (nil, [])
         }
         let made = try await api.createPatient(d, doctor: owner)
         store.markDone("\(job.sha)|newpatient", String(made.id))
         log(.ok, "File \(job.ref): new chart created, patient \(made.id)"
             + (lookalikes.isEmpty ? "" : " - POSSIBLE DUPLICATE of patient \(lookalikes.map { String($0.id) }.joined(separator: ", "))"))
-        return NewChart(patient: made, details: d, lookalikes: lookalikes)
+        return (NewChart(patient: made, details: d, lookalikes: lookalikes), [])
     }
 
     /// After the document is in the new chart: the email to the patient (when it is safe to send one),

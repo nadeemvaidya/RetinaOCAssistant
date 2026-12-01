@@ -106,8 +106,21 @@ public enum DuplicateCheck {
         return distance(x, y) <= (min(x.count, y.count) >= 5 ? 2 : 1)
     }
 
+    /// How far apart two birth years must be before a patient with the same name counts as someone else.
+    public static let yearsApart = 5
+
+    /// Patients with this very name who could be this person with a mistyped date of birth: born within
+    /// five years of the date on the document, or with no readable date of birth on file. A namesake born
+    /// more than five years away is a different person and is not returned.
+    public static func sameNameTooClose(_ d: NewPatientDetails, named: [PatientRecord]) -> [PatientRecord] {
+        named.filter { r in
+            guard let year = Int(r.dob.prefix(4)), r.dob.count >= 10 else { return true }
+            return abs(year - d.dob.year) <= yearsApart
+        }
+    }
+
     /// Patients born the same day who could be this person under another spelling: a similar last name,
-    /// or a similar first name (a changed surname). Deliberately wide: a doubt costs only an email.
+    /// or a similar first name (a changed surname). Deliberately wide: when in doubt no chart is made.
     public static func possible(_ d: NewPatientDetails, sameDOB: [PatientRecord]) -> [PatientRecord] {
         sameDOB.filter { $0.dob.hasPrefix(d.dob.iso) || $0.dob.isEmpty }
             .filter { similar($0.last, d.last) || similar($0.first, d.first) }
