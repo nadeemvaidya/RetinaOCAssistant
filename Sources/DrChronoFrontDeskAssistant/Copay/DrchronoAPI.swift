@@ -1,3 +1,4 @@
+import CopayCore
 import DrChronoKit
 import Foundation
 #if canImport(FoundationNetworking)
@@ -27,7 +28,9 @@ enum AppFiles {
 /// The copay part's own settings. The sign-in and the doctor ID are shared (see Session).
 struct CopayConfig: Codable, Equatable {
     var hotAmount: Double = 300                   // amounts at or above this show the hottest colour
-    var ignoredCodes: [String] = ["CASH", "PHONE"]
+    var ignoredCodes: [String] = CodeFilter.defaults
+    /// The M, G and F patterns were added to the list once (a list saved before they existed gains them).
+    var patternDefaultsAdded = true
 
     init() {}
 
@@ -35,7 +38,12 @@ struct CopayConfig: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hotAmount = try c.decodeIfPresent(Double.self, forKey: .hotAmount) ?? 300
-        ignoredCodes = try c.decodeIfPresent([String].self, forKey: .ignoredCodes) ?? ["CASH", "PHONE"]
+        ignoredCodes = try c.decodeIfPresent([String].self, forKey: .ignoredCodes) ?? CodeFilter.defaults
+        patternDefaultsAdded = try c.decodeIfPresent(Bool.self, forKey: .patternDefaultsAdded) ?? false
+        if !patternDefaultsAdded {
+            for p in ["M*", "G*", "*F"] where !ignoredCodes.contains(p) { ignoredCodes.append(p) }
+            patternDefaultsAdded = true
+        }
     }
 
     static func load() -> CopayConfig {

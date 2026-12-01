@@ -463,7 +463,7 @@ struct CopaySettingsTab: View {
             }
             Section("Codes") {
                 TextField("Codes to leave out", text: $ignoredCodes)
-                Text("Separate with commas. These never count toward an estimate.")
+                Text("Separate with commas. These never count toward an estimate. A star stands for the rest of a code: M* and G* leave out every code starting with M or G, and *F every code ending in F. Remove one from the list to count those codes again.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

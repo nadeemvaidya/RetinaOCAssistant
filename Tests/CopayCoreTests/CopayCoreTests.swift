@@ -236,4 +236,17 @@ final class CopayCoreTests: XCTestCase {
         }
         XCTAssertThrowsError(try importHistory("foo,bar\n1,2"))
     }
+
+    func testCodeFilterLeavesOutReportingCodesByDefault() {
+        let f = CodeFilter(CodeFilter.defaults)
+        for code in ["M1146", "G2211", "g9903", "2022F", "4040f", "CASH", "phone"] {
+            XCTAssertTrue(f.contains(code), code)
+        }
+        for code in ["92134", "67028", "J0178", "99214", "FM123"] {
+            XCTAssertFalse(f.contains(code), code)
+        }
+        XCTAssertFalse(CodeFilter(["*", " ", "**"]).contains("92134"), "a bare star leaves nothing out")
+        XCTAssertTrue(CodeFilter(["99*"]).contains("99214"))
+        XCTAssertFalse(CodeFilter(["CASH", "PHONE"]).contains("G2211"), "without the patterns, G codes count")
+    }
 }

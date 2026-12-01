@@ -171,7 +171,7 @@ public func estimate(code rawCode: String, modifiers: [String] = [], quantity: D
 ///   3. this patient's most recent visit of any type
 public func expectedCodes(patientKeys: Set<String>, payer: String, profile: String,
                           visitDate: String, index: HistoryIndex,
-                          ignored: Set<String> = []) -> [ExpectedCode] {
+                          ignored: CodeFilter = CodeFilter([])) -> [ExpectedCode] {
     let year = Int(visitDate.prefix(4)) ?? 0
     let recent = index.visits.filter { $0.date < visitDate && ($0.year == year || $0.year == year - 1) }
     let own = recent.filter { patientKeys.contains($0.patient) }
@@ -218,4 +218,40 @@ public func expectedCodes(patientKeys: Set<String>, payer: String, profile: Stri
 
     if let last = own.last { return lines(of: last) }
     return []
+}
+
+// MARK: - Codes left out of every estimate
+
+/// Codes that never count toward an estimate: exact codes, and patterns with a star.
+/// "G*" is every code that starts with G, "*F" every code that ends in F. Capitals do not matter.
+public struct CodeFilter: Equatable, Sendable {
+    /// Left out unless Settings says otherwise: the practice's own CASH and PHONE lines, and reporting
+    /// codes that carry no charge to the patient (M and G codes, and CPT II codes, which end in F).
+    public static let defaults = ["CASH", "PHONE", "M*", "G*", "*F"]
+
+    private let exact: Set<String>
+    private let prefixes: [String]
+    private let suffixes: [String]
+
+    public init(_ patterns: [String]) {
+        var exact = Set<String>(), prefixes: [String] = [], suffixes: [String] = []
+        for raw in patterns {
+            let p = raw.trimmingCharacters(in: .whitespaces).uppercased()
+            let core = p.replacingOccurrences(of: "*", with: "")
+            guard !core.isEmpty else { continue }       // a bare star would leave out everything
+            if p.hasSuffix("*") && !p.hasPrefix("*") {
+                prefixes.append(core)
+            } else if p.hasPrefix("*") && !p.hasSuffix("*") {
+                suffixes.append(core)
+            } else if !p.contains("*") {
+                exact.insert(core)
+            }
+        }
+        self.exact = exact; self.prefixes = prefixes; self.suffixes = suffixes
+    }
+
+    public func contains(_ code: String) -> Bool {
+        let c = code.trimmingCharacters(in: .whitespaces).uppercased()
+        return exact.contains(c) || prefixes.contains { c.hasPrefix($0) } || suffixes.contains { c.hasSuffix($0) }
+    }
 }
