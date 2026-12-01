@@ -156,6 +156,7 @@ struct DocSheet: View {
     @State private var primary: DirectoryDoctor?
     @State private var others: [DirectoryDoctor] = []
     @State private var reason = ""
+    @State private var showLookup = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -284,10 +285,16 @@ struct DocSheet: View {
                 get: { groups.contains(g) },
                 set: { on in if on { groups.insert(g) } else { groups.remove(g) } }))
         }
-        if pool.isEmpty {
-            Text("No doctors to choose from yet. Import a list in Settings > Documents, or add contacts from a Referrer Letter.")
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
+        Button("Address Book, NPI Lookup or Type In…") { showLookup = true }
+            .help("The same picker as the Referrer Letter: look a doctor up in the national NPI registry, or type one in")
+            .sheet(isPresented: $showLookup) {
+                AddRecipientSheet(patientID: p.id, onPick: { contact in
+                    let doctor = pool.first { $0.contact.isSame(as: contact) } ?? DirectoryDoctor(contact: contact)
+                    primary = doctor
+                    others = docs.alternates(for: doctor, among: ReferralDirectory.search(docs.pool, text: "", groups: groups))
+                })
+                .environmentObject(docs.letters)
+            }
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(shown.prefix(40))) { d in
                 Button {

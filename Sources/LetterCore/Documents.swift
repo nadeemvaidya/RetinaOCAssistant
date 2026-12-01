@@ -397,6 +397,15 @@ public struct DocSettings: Codable, Equatable, Sendable {
         emailBody = try c.decodeIfPresent(String.self, forKey: .emailBody) ?? d.emailBody
     }
 
+    private static func stored(_ file: String) -> URL? {
+        // Only a plain file name inside the Templates folder is ever opened.
+        guard !file.isEmpty, !file.contains("/"), !file.contains("..") else { return nil }
+        return AppPaths.templates.appendingPathComponent(file)
+    }
+    /// The uploaded letterhead and signature images, when there are any.
+    public var letterheadURL: URL? { DocSettings.stored(letterheadFile) }
+    public var signatureURL: URL? { DocSettings.stored(signatureFile) }
+
     /// Every button, built-in ones first.
     public var types: [DocumentType] {
         let taken = Set(DocumentCatalog.builtIn.map { $0.id })

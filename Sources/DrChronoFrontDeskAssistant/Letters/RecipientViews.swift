@@ -107,6 +107,9 @@ struct AddRecipientSheet: View {
     @EnvironmentObject var model: LettersModel
     @Environment(\.dismiss) private var dismiss
     let patientID: Int
+    /// Set when the sheet is used to choose a doctor for something else (a referral request): the doctor
+    /// picked is handed back and is not added to this patient's referrers.
+    var onPick: ((Contact) -> Void)? = nil
 
     private enum Mode: String, CaseIterable, Identifiable {
         case book = "Address Book"
@@ -141,7 +144,7 @@ struct AddRecipientSheet: View {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             } else {
-                Text("Add a referrer").font(.title3.weight(.semibold))
+                Text(onPick == nil ? "Add a referrer" : "Choose the doctor to refer to").font(.title3.weight(.semibold))
                 Picker("", selection: $mode) {
                     ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -269,6 +272,12 @@ struct AddRecipientSheet: View {
     }
 
     private func add(_ contact: Contact, isNew: Bool) {
+        if let pick = onPick {
+            // A doctor found by lookup or typed in is kept in the address book, so they can be found again.
+            pick(isNew ? model.book.upsert(contact) : contact)
+            dismiss()
+            return
+        }
         model.addReferrer(patient: patientID, contact)
         if isNew {
             // Show the stored copy, so "Entered in DrChrono" on the card ticks the right entry.

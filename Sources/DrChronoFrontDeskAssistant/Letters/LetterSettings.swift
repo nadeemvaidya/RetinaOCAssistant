@@ -58,7 +58,6 @@ struct LettersSettingsTab: View {
                 TextField("Closing sentence", text: $model.cfg.letter.closing)
                 TextField("Sign-off", text: $model.cfg.letter.signOff)
                 TextField("Signature (empty = the visit's doctor in DrChrono)", text: $model.cfg.letter.signature)
-                Toggle("Show ICD-10 codes after each diagnosis", isOn: $model.cfg.letter.showCodes)
                 TextField("Footer on every page", text: $model.cfg.letter.footer)
             } header: {
                 Text("Wording")

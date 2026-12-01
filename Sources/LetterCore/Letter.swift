@@ -15,8 +15,46 @@ public struct FieldRules: Codable, Equatable, Sendable {
     public var include: [Int] = []
     public var exclude: [Int] = []
     public var keywords: [String] = ["plan"]
+    /// Field IDs in the order they are written in a letter. A field not listed keeps the note's own order,
+    /// after the listed ones.
+    public var order: [Int] = []
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        include = try c.decodeIfPresent([Int].self, forKey: .include) ?? []
+        exclude = try c.decodeIfPresent([Int].self, forKey: .exclude) ?? []
+        keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? ["plan"]
+        order = try c.decodeIfPresent([Int].self, forKey: .order) ?? []
+    }
+
+    /// The fields as they should be listed: those with a saved place first, in that order; the rest as they came.
+    public func sorted(_ items: [NoteItem]) -> [NoteItem] {
+        guard !order.isEmpty else { return items }
+        var place: [Int: Int] = [:]
+        for (i, id) in order.enumerated() where place[id] == nil { place[id] = i }
+        return items.enumerated().sorted { a, b in
+            let pa = place[a.element.id] ?? Int.max, pb = place[b.element.id] ?? Int.max
+            return pa != pb ? pa < pb : a.offset < b.offset
+        }.map { $0.element }
+    }
+
+    /// Moves a field one place up or down among the fields that are in the letter (a field that is not in
+    /// the letter moves past its neighbour), and remembers the new order. Returns the list in its new order.
+    public mutating func move(_ fieldID: Int, up: Bool, in items: [NoteItem]) -> [NoteItem] {
+        var list = items
+        guard let i = list.firstIndex(where: { $0.id == fieldID }) else { return items }
+        let wanted = list[i].included
+        var j = up ? i - 1 : i + 1
+        while wanted, j >= 0, j < list.count, !list[j].included { j += up ? -1 : 1 }
+        guard j >= 0, j < list.count else { return items }
+        let moved = list.remove(at: i)
+        list.insert(moved, at: j)
+        let ids = list.map { $0.id }
+        order = ids + order.filter { !ids.contains($0) }
+        return list
+    }
 
     public func includes(fieldID: Int, fieldName: String, templateName: String) -> Bool {
         if include.contains(fieldID) { return true }
@@ -103,7 +141,7 @@ public enum NoteText {
             out.append(NoteItem(id: field.id, template: template, name: field.name, text: text,
                                 included: rules.includes(fieldID: field.id, fieldName: field.name, templateName: template)))
         }
-        return out
+        return rules.sorted(out)
     }
 }
 
@@ -175,10 +213,9 @@ public enum LetterWriter {
         if !intro.isEmpty { parts.append(intro) }
 
         if !diagnoses.isEmpty {
-            let rows = diagnoses.map { d -> String in
-                let code = ICD.dotted(d.code)
-                if d.name.isEmpty { return "\u{2022} \(code)" }
-                return settings.showCodes ? "\u{2022} \(d.name) (\(code))" : "\u{2022} \(d.name)"
+            // Names only: the reader is a doctor, not a biller. A code is printed only for a diagnosis with no name.
+            let rows = DiagnosisCleanup.forLetter(diagnoses).map { d -> String in
+                d.name.isEmpty ? "\u{2022} \(ICD.dotted(d.code))" : "\u{2022} \(d.name)"
             }
             parts.append((["Diagnoses:"] + rows).joined(separator: "\n"))
         }
@@ -265,5 +302,94 @@ public enum LetterWriter {
                              salutation: salutation(for: recipientName),
                              body: body.trimmingCharacters(in: .whitespacesAndNewlines),
                              closing: closing, footer: settings.footer.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+// MARK: - Tidying the diagnosis list for a letter
+
+/// The diagnosis list as a doctor would want to read it. The same ideas as the coding cleanup app, with one
+/// difference: macular degeneration is tidied too, since nothing here is billed.
+public enum DiagnosisCleanup {
+    /// Age-related macular degeneration: which eyes a code covers and how advanced it is.
+    /// Dry (H35.31): 1 early, 2 intermediate, 3 advanced atrophic. Wet (H35.32) ranks above all dry stages.
+    /// nil for any other code, and for an unspecified eye or stage.
+    static func amd(_ code: String) -> (eyes: Set<String>, rank: Int)? {
+        let c = Array(ICD.key(code))
+        guard c.count >= 6, let lat = c[5].wholeNumberValue else { return nil }
+        let eyes: Set<String>
+        switch lat {
+        case 1: eyes = ["R"]
+        case 2: eyes = ["L"]
+        case 3: eyes = ["R", "L"]
+        default: return nil
+        }
+        let family = String(c[0..<5])
+        if family == "H3532" { return (eyes, 4) }
+        guard family == "H3531", c.count == 7, let stage = c[6].wholeNumberValue else { return nil }
+        switch stage {
+        case 1: return (eyes, 1)
+        case 2: return (eyes, 2)
+        case 3, 4: return (eyes, 3)
+        default: return nil
+        }
+    }
+
+    /// Drops a macular degeneration diagnosis when every eye it covers has a more severe one on the list.
+    public static func pruneAMD(_ list: [Diagnosis]) -> [Diagnosis] {
+        let info = list.enumerated().compactMap { i, d in amd(d.code).map { (index: i, eyes: $0.eyes, rank: $0.rank) } }
+        var drop = Set<Int>()
+        for item in info {
+            let covered = item.eyes.allSatisfy { eye in
+                info.contains { $0.index != item.index && $0.eyes.contains(eye) && $0.rank > item.rank }
+            }
+            if covered { drop.insert(item.index) }
+        }
+        return list.enumerated().filter { !drop.contains($0.offset) }.map { $0.element }
+    }
+
+    private static func normal(_ s: String) -> String {
+        s.lowercased().split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).joined(separator: " ")
+    }
+
+    private static func swap(_ name: String, _ from: String, _ to: String) -> String {
+        name.replacingOccurrences(of: from, with: to, options: .caseInsensitive)
+    }
+
+    /// One line for both eyes. A right-eye and a left-eye diagnosis whose names are otherwise identical
+    /// become one "bilateral" line, in the place of the first. A one-eye diagnosis is dropped when the
+    /// same diagnosis is already listed as bilateral. Names that merely look alike are left as they are.
+    public static func mergeBilateral(_ list: [Diagnosis]) -> [Diagnosis] {
+        var out = list
+        var changed = true
+        while changed {
+            changed = false
+            for (i, d) in out.enumerated() {
+                let name = normal(d.name)
+                guard name.contains("right eye") || name.contains("left eye") else { continue }
+                let side = name.contains("right eye") ? "right eye" : "left eye"
+                let other = side == "right eye" ? "left eye" : "right eye"
+                let both = name.replacingOccurrences(of: side, with: "bilateral")
+                if out.contains(where: { normal($0.name) == both }) {
+                    out.remove(at: i)                                   // already listed for both eyes
+                    changed = true
+                    break
+                }
+                guard side == "right eye",
+                      let j = out.firstIndex(where: { normal($0.name) == name.replacingOccurrences(of: side, with: other) })
+                else { continue }
+                let first = min(i, j), second = max(i, j)
+                out[first] = Diagnosis(code: "", name: swap(d.name, "right eye", "bilateral"))
+                out.remove(at: second)
+                changed = true
+                break
+            }
+        }
+        return out
+    }
+
+    public static func forLetter(_ list: [Diagnosis]) -> [Diagnosis] {
+        var seen = Set<String>()
+        let unique = list.filter { seen.insert(normal($0.name) + "|" + ($0.name.isEmpty ? ICD.key($0.code) : "")).inserted }
+        return mergeBilateral(pruneAMD(unique))
     }
 }

@@ -284,6 +284,15 @@ final class LettersModel: ObservableObject {
         draft = d
     }
 
+    /// Moves a field up or down in the letter. The order is remembered for every patient.
+    func moveField(_ fieldID: Int, up: Bool) {
+        guard var d = draft else { return }
+        d.items = cfg.fields.move(fieldID, up: up, in: d.items)
+        saveConfig()
+        if !d.edited { d.body = makeBody(d) }
+        draft = d
+    }
+
     /// Throws away any typing and writes the letter again from the note.
     func rebuildBody() {
         guard var d = draft else { return }
@@ -311,7 +320,8 @@ final class LettersModel: ObservableObject {
         let who = (referrers[d.patient.id] ?? []).first { $0.selected }
             ?? Candidate(contact: Contact(name: "", fax: ""), origin: .added, selected: false)
         guard let c = content(for: who) else { return Data() }
-        return LetterPDF.render(c)
+        let images = DocSettings.load(from: AppPaths.documents)
+        return LetterPDF.render(c, letterhead: images.letterheadURL, signature: images.signatureURL)
     }
 
     /// After looking at Gmail's Sent folder and finding the fax did NOT go out: allow it to be sent again.
@@ -403,7 +413,8 @@ final class LettersModel: ObservableObject {
                 continue
             }
             guard let letter = content(for: c) else { continue }
-            let pdf = LetterPDF.render(letter)
+            let images = DocSettings.load(from: AppPaths.documents)
+            let pdf = LetterPDF.render(letter, letterhead: images.letterheadURL, signature: images.signatureURL)
             guard pdf.count > 200 else {
                 draft?.results[c.id] = "Not faxed: the letter could not be made into a PDF"
                 problems += 1

@@ -119,7 +119,7 @@ let body = LetterWriter.body(patientName: "Pat Example", visitDay: "2026-11-27",
                                          Diagnosis(code: "E11.9", name: "")],
                              plan: ["Eylea OD today.\nTolerated well.", "Follow up: 4 weeks"], settings: settings)
 expect(body.contains("care of Pat Example, who was seen in our office on November 27, 2026."), "opening sentence is filled in")
-expect(body.contains("Diagnoses:\n\u{2022} Exudative age-related macular degeneration, right eye, with active choroidal neovascularization (H35.3211)\n\u{2022} E11.9"), "diagnosis list")
+expect(body.contains("Diagnoses:\n\u{2022} Exudative age-related macular degeneration, right eye, with active choroidal neovascularization\n\u{2022} E11.9"), "diagnosis list: names without codes; a code only when there is no name")
 expect(body.contains("Plan:\n\u{2022} Eylea OD today.\n   Tolerated well.\n\u{2022} Follow up: 4 weeks"), "plan list")
 expect(body.hasSuffix("contact our office with any questions."), "closing sentence")
 settings.showCodes = false

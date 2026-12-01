@@ -294,18 +294,27 @@ struct LetterSheet: View {
         return GroupBox {
             DisclosureGroup(isExpanded: $fieldsOpen) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Tick the fields that belong in letters. The choice is remembered for every patient.")
+                    Text("Tick the fields that belong in letters, and use the arrows to put them in the order they should read. Both are remembered for every patient.")
                         .font(.caption).foregroundColor(.secondary)
                     if d.edited {
                         Text("You have typed in this letter, so ticking a field will not change it. Use \"Rewrite From the Note\" to apply the ticks.")
                             .font(.caption).foregroundColor(.orange)
                     }
                     ForEach(d.items) { item in
-                        Toggle(isOn: Binding(get: { item.included }, set: { model.setField(item.id, included: $0) })) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.template.isEmpty ? item.name : "\(item.template) › \(item.name)")
-                                    .font(.caption).foregroundColor(.secondary)
-                                Text(item.text).lineLimit(4)
+                        HStack(alignment: .top) {
+                            Toggle(isOn: Binding(get: { item.included }, set: { model.setField(item.id, included: $0) })) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.template.isEmpty ? item.name : "\(item.template) › \(item.name)")
+                                        .font(.caption).foregroundColor(.secondary)
+                                    Text(item.text).lineLimit(4)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if item.included {
+                                Button { model.moveField(item.id, up: true) } label: { Image(systemName: "arrow.up") }
+                                    .buttonStyle(.borderless).help("Move this earlier in the letter")
+                                Button { model.moveField(item.id, up: false) } label: { Image(systemName: "arrow.down") }
+                                    .buttonStyle(.borderless).help("Move this later in the letter")
                             }
                         }
                     }

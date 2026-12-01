@@ -108,6 +108,46 @@ func documentChecks() {
     let oldChoice = try? JSONDecoder().decode(FormChoice.self, from: Data(#"{"name": "Center A", "fax": "7145550123"}"#.utf8))
     expect(oldChoice?.delivery == .fax && oldChoice?.email == "", "a place saved before email existed loads as fax")
 
+    // The diagnosis list in a letter
+    func dx(_ code: String, _ name: String) -> Diagnosis { Diagnosis(code: code, name: name) }
+    let dry = "Nonexudative age-related macular degeneration"
+    let tidy = DiagnosisCleanup.forLetter([
+        dx("H35.3111", "\(dry), right eye, early dry stage"),
+        dx("H35.3112", "\(dry), right eye, intermediate dry stage"),
+        dx("H35.3122", "\(dry), left eye, intermediate dry stage"),
+        dx("H43.811", "Vitreous degeneration, right eye"),
+        dx("H43.812", "Vitreous degeneration, left eye"),
+        dx("H25.13", "Age-related nuclear cataract, bilateral"),
+        dx("H25.11", "Age-related nuclear cataract, right eye"),
+        dx("E11.9", "Type 2 diabetes mellitus without complications"),
+    ]).map { $0.name }
+    same(tidy, ["\(dry), bilateral, intermediate dry stage", "Vitreous degeneration, bilateral",
+                "Age-related nuclear cataract, bilateral", "Type 2 diabetes mellitus without complications"],
+         "diagnoses: the worse stage per eye, a right and left pair as one bilateral line, a one-eye line dropped when bilateral is listed")
+    same(DiagnosisCleanup.forLetter([dx("H35.3131", "\(dry), bilateral, early dry stage"),
+                                     dx("H35.3211", "Exudative age-related macular degeneration, right eye, with active choroidal neovascularization")]).count, 2,
+         "diagnoses: bilateral dry stays when only one eye has something worse")
+    same(DiagnosisCleanup.forLetter([dx("H35.3112", "\(dry), right eye, intermediate dry stage"),
+                                     dx("H35.3211", "Exudative age-related macular degeneration, right eye, with active choroidal neovascularization")]).map { $0.code },
+         ["H35.3211"], "diagnoses: wet outranks dry in the same eye")
+    same(DiagnosisCleanup.forLetter([dx("H35.031", "Hypertensive retinopathy, right eye"),
+                                     dx("H35.032", "Hypertensive retinopathy, left eye, mild")]).count, 2,
+         "diagnoses: look-alikes are not merged")
+
+    // The order of the note's fields
+    var rules = FieldRules()
+    let noteItems = [NoteItem(id: 1, template: "Plan", name: "Plan", text: "A", included: true),
+                     NoteItem(id: 2, template: "Exam", name: "IOP", text: "B", included: false),
+                     NoteItem(id: 3, template: "Plan", name: "Follow up", text: "C", included: true)]
+    let movedUp = rules.move(3, up: true, in: noteItems)
+    same(movedUp.map { $0.id }, [3, 1, 2], "moving a ticked field up passes the unticked ones between")
+    same(rules.sorted(noteItems).map { $0.id }, [3, 1, 2], "the order is remembered")
+    same(rules.sorted(noteItems + [NoteItem(id: 9, template: "", name: "New", text: "D", included: true)]).map { $0.id },
+         [3, 1, 2, 9], "a field never ordered comes after the ordered ones")
+    same(rules.move(3, up: true, in: movedUp).map { $0.id }, [3, 1, 2], "the first field cannot move up")
+    let oldRules = try? JSONDecoder().decode(FieldRules.self, from: Data(#"{"include": [5], "exclude": [], "keywords": ["plan"]}"#.utf8))
+    expect(oldRules?.include == [5] && oldRules?.order == [], "field choices saved before ordering existed still load")
+
     // Email
     same(Outbound.emailAddress(" pat@example.com "), "pat@example.com", "email accepted")
     expect(Outbound.emailAddress("pat@example") == nil && Outbound.emailAddress("a b@example.com") == nil, "bad emails refused")

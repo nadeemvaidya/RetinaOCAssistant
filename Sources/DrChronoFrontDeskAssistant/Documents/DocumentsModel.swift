@@ -209,8 +209,7 @@ final class DocumentsModel: ObservableObject {
     }
 
     private func render(_ letter: PlainLetter) -> Data {
-        DocPDF.letter(letter, letterhead: settings.letterheadFile.isEmpty ? nil : url(settings.letterheadFile),
-                      signature: settings.signatureFile.isEmpty ? nil : url(settings.signatureFile))
+        DocPDF.letter(letter, letterhead: settings.letterheadURL, signature: settings.signatureURL)
     }
 
     private func finish(_ pdf: Data, faxTo: Contact? = nil, faxPDF: Data? = nil, sendTo: FormChoice? = nil) {

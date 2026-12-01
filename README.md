@@ -14,7 +14,7 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (177 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (186 checks, including the visit documents: form variables, the referral directory, the short letters) |
 | Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (129 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
@@ -102,7 +102,7 @@ is clicked. Email and fax ask first.
 | Button | What it makes | Notes |
 |---|---|---|
 | **Referrer Letter** | The visit summary for the patient's referrers, as before | Greyed out until the note is locked. Recipients and **Add Referrer…** are in the letter window. **Fax** sends it; **Print, Save, Email…** gives the other choices. After faxing the button reads "(faxed)". |
-| **Referral Request** | A letter to the patient: "You are being referred to" the doctor picked, then "You may also see" two others | Pick the doctor by name, specialty, city or ZIP; tick a group (Hoag Medical Group, Mission Heritage) to see only its doctors. The two others are drawn at random from the same specialty, the patient's own city or ZIP first. **Fax Request** faxes a separate page to the picked doctor only: "We are referring", the patient's details, and a request to contact the patient. |
+| **Referral Request** | A letter to the patient: "You are being referred to" the doctor picked, then "You may also see" two others | Pick the doctor by name, specialty, city or ZIP, or use the Referrer Letter's picker (address book, NPI lookup, type in); tick a group (Hoag Medical Group, Mission Heritage) to see only its doctors. The two others are drawn at random from the same specialty, the patient's own city or ZIP first. **Fax Request** faxes a separate page to the picked doctor only: "We are referring", the patient's details, and a request to contact the patient. |
 | **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are read from the visit's note. |
 | **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | |
 | **Low Vision Referral** | The low vision form from Settings with the patient's details filled in | Finish it by hand and scan it into the fax folder: list the low vision clinic there (Settings > Chart Filer) with "Filed as" set to `Low Vision Referral`, and the scan is faxed to it and filed. |
@@ -110,11 +110,21 @@ is clicked. Email and fax ask first.
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
 | **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
 
+**The Referrer Letter** is kept to one page where it can be: the type shrinks a step at a time until it
+fits. Diagnoses are listed by name, without ICD-10 codes, two to a row. The list is tidied as in the coding
+cleanup app: a right-eye and left-eye pair becomes one bilateral line, a one-eye line is dropped when the
+bilateral one is listed, and for macular degeneration only the most severe stage for each eye is kept (wet
+ranks above every dry stage). In the letter window, the arrows beside the ticked note fields set the order
+they are written in; the order is remembered.
+
 **Settings > Documents** holds everything these use:
 
-* **Letterhead and signature**: an image of each, and the name printed under the signature. Without a
-  letterhead image the practice name and address from the Letters tab are printed instead.
-* **Forms**: add the PDF for each kind. It must be a *fillable* PDF. **Fields…** lists the form's boxes and
+* **Letterhead and signature**: an image of each, and the name printed under the signature. Every letter
+  uses them, the Referrer Letter included. Blank margins are cut away, and from a scan of a whole
+  letterhead sheet only the block at the top is used. Without a letterhead image the practice name and
+  address from the Letters tab are printed instead.
+* **Forms**: add the PDF for each kind. It must be a *fillable* PDF. A box the template already has
+  something in (the practice's own details) is never overwritten. **Fields…** lists the form's boxes and
   what goes in each; the app guesses from the boxes' names and you correct it once.
 * **Pickers' lists**: the surgery centers and the insurance companies, each sent to by fax or by email.
 * **Send the finished form to**: for a form without a picker (DMV, Low Vision), the one place it goes,

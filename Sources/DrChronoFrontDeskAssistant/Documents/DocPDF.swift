@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import ImageIO
 import LetterCore
 import PDFKit
 import SwiftUI
@@ -61,7 +62,8 @@ enum DocPDF {
     }
 
     /// The form with the given fields filled in (field name -> text). nil when the PDF cannot be opened.
-    /// A check box is ticked when its text is yes, true, x or on.
+    /// A check box is ticked when its text is yes, true, x or on. A box the template already has
+    /// something in (the practice's own details, a box ticked in advance) is left exactly as it is.
     static func fill(_ pdf: Data, values: [String: String]) -> Data? {
         guard let doc = PDFDocument(data: pdf) else { return nil }
         for i in 0..<doc.pageCount {
@@ -69,9 +71,11 @@ enum DocPDF {
             for a in page.annotations {
                 guard let name = a.fieldName, let value = values[name] else { continue }
                 if a.widgetFieldType == .button {
-                    let on = ["yes", "true", "x", "on"].contains(value.lowercased())
-                    a.buttonWidgetState = on ? .onState : .offState
+                    if a.buttonWidgetState == .onState { continue }
+                    if ["yes", "true", "x", "on"].contains(value.lowercased()) { a.buttonWidgetState = .onState }
                 } else {
+                    let already = (a.widgetStringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !already.isEmpty { continue }
                     a.widgetStringValue = value
                 }
             }
@@ -98,10 +102,91 @@ enum DocPDF {
     private static let page = CGRect(x: 0, y: 0, width: 612, height: 792)
     private static let margin: CGFloat = 72
 
-    private static func image(_ url: URL?) -> CGImage? {
-        guard let url = url, let image = NSImage(contentsOf: url) else { return nil }
-        var rect = CGRect(origin: .zero, size: CGSize(width: image.size.width * 3, height: image.size.height * 3))
-        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    // MARK: Letterhead and signature images
+
+    /// Opens a picture file (PNG, JPEG, TIFF, HEIC, or the first page of a PDF).
+    private static func open(_ url: URL) -> CGImage? {
+        if url.pathExtension.lowercased() == "pdf" {
+            guard let doc = CGPDFDocument(url as CFURL), let pdfPage = doc.page(at: 1) else { return nil }
+            let box = pdfPage.getBoxRect(.cropBox)
+            let scale: CGFloat = 3
+            let w = Int(box.width * scale), h = Int(box.height * scale)
+            guard w > 0, h > 0, w < 12000, h < 12000,
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            ctx.drawPDFPage(pdfPage)
+            return ctx.makeImage()
+        }
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            return image
+        }
+        return NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    /// The part of a picture that has anything in it, in the picture's own pixels (top-left origin).
+    /// With `headerOnly`, a picture shaped like a whole page (a scanned letterhead sheet) gives only its
+    /// top block: everything above the first wide blank band. nil when the picture is blank or unreadable.
+    private static func inked(_ image: CGImage, headerOnly: Bool) -> CGRect? {
+        guard image.width > 0, image.height > 0 else { return nil }
+        let w = min(300, image.width)
+        let h = max(1, Int((CGFloat(image.height) * CGFloat(w) / CGFloat(image.width)).rounded()))
+        guard h <= 6000 else { return nil }
+        var pixels = [UInt8](repeating: 255, count: w * h)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        // Row 0 of the bitmap is the top of the picture.
+        func rowHasInk(_ r: Int) -> Bool {
+            for x in 0..<w where pixels[r * w + x] < 205 { return true }
+            return false
+        }
+        guard let first = (0..<h).first(where: rowHasInk), var last = (0..<h).last(where: rowHasInk) else { return nil }
+        if headerOnly && CGFloat(image.height) / CGFloat(image.width) > 0.9 {
+            let band = max(4, h / 20)
+            var blank = 0
+            for r in first...last {
+                blank = rowHasInk(r) ? 0 : blank + 1
+                if blank >= band {
+                    last = r - blank
+                    break
+                }
+            }
+        }
+        var left = w - 1, right = 0
+        for r in first...max(first, last) {
+            for x in 0..<w where pixels[r * w + x] < 205 {
+                if x < left { left = x }
+                if x > right { right = x }
+            }
+        }
+        guard right >= left else { return nil }
+        let k = CGFloat(image.width) / CGFloat(w)
+        let pad = 4 * k
+        let rect = CGRect(x: CGFloat(left) * k - pad, y: CGFloat(first) * k - pad,
+                          width: CGFloat(right - left + 1) * k + 2 * pad,
+                          height: CGFloat(max(first, last) - first + 1) * k + 2 * pad)
+        return rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
+    /// A letterhead or signature picture with its blank margins cut away, so it is drawn at a useful size.
+    static func picture(_ url: URL?, headerOnly: Bool) -> CGImage? {
+        guard let url = url, let image = open(url) else { return nil }
+        guard let box = inked(image, headerOnly: headerOnly), box.width >= 8, box.height >= 8,
+              let cut = image.cropping(to: box.integral) else { return image }
+        return cut
     }
 
     private static func text(_ lines: [(String, NSFont, NSTextAlignment)]) -> NSAttributedString {
@@ -146,7 +231,7 @@ enum DocPDF {
         let bottom = margin + (l.footer.isEmpty ? 0 : 36)
         var y = page.height - 48
 
-        if let head = image(letterhead) {
+        if let head = picture(letterhead, headerOnly: true) {
             // The whole width between the margins, at most 110 points tall.
             let scale = min((page.width - 2 * margin) / CGFloat(head.width), 110 / CGFloat(head.height))
             let w = CGFloat(head.width) * scale, h = CGFloat(head.height) * scale
@@ -164,7 +249,7 @@ enum DocPDF {
         lines += [("", body, .left), (l.signOff, body, .left)]
         y = draw(text(lines), in: ctx, top: y, bottom: bottom)
 
-        if let sig = image(signature), y - 60 > bottom {
+        if let sig = picture(signature, headerOnly: false), y - 60 > bottom {
             let scale = min(180 / CGFloat(sig.width), 50 / CGFloat(sig.height))
             let w = CGFloat(sig.width) * scale, h = CGFloat(sig.height) * scale
             ctx.draw(sig, in: CGRect(x: margin, y: y - h - 4, width: w, height: h))
