@@ -14,8 +14,8 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (174 checks, including the visit documents: form variables, the referral directory, the short letters) |
-| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (109 checks) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (177 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (127 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
 | Screens | Type-checked on Linux against a loose stand-in for SwiftUI, which checks that they use the app's own code correctly but not Apple's exact rules |
@@ -91,12 +91,20 @@ Each button under a visit makes one document for that patient. When the PDF is r
 **Done**. Use any of them, in any order; Done closes the window, and nothing leaves the Mac before a button
 is clicked. Email and fax ask first.
 
+* **The form can be edited on screen.** Click a box in a fillable PDF to type in it or correct what was
+  filled in. What is on screen is what is printed, sent and saved.
+* **Printing, emailing or faxing also saves a copy to the chart**, once, for every kind that has Save to
+  Chart (all but the Surgical Packet and Handouts). Save to Chart is still there for filing without sending.
+* **A form with a place to go has a button for it.** Settings > Documents gives each form a place it is sent
+  to, by **fax or email**; for the Surgical Packet and Drug Authorization each surgery center and insurer
+  has its own. The finished form then shows "Fax to …" or "Email to …".
+
 | Button | What it makes | Notes |
 |---|---|---|
 | **Referrer Letter** | The visit summary for the patient's referrers, as before | Greyed out until the note is locked. Recipients and **Add Referrer…** are in the letter window. **Fax** sends it; **Print, Save, Email…** gives the other choices. After faxing the button reads "(faxed)". |
 | **Referral Request** | A letter to the patient: "You are being referred to" the doctor picked, then "You may also see" two others | Pick the doctor by name, specialty, city or ZIP; tick a group (Hoag Medical Group, Mission Heritage) to see only its doctors. The two others are drawn at random from the same specialty, the patient's own city or ZIP first. **Fax Request** faxes a separate page to the picked doctor only: "We are referring", the patient's details, and a request to contact the patient. |
 | **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are read from the visit's note. |
-| **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | **Print also saves a copy to the chart.** |
+| **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | |
 | **Low Vision Referral** | The low vision form from Settings with the patient's details filled in | Finish it by hand and scan it into the fax folder: list the low vision clinic there (Settings > Chart Filer) with "Filed as" set to `Low Vision Referral`, and the scan is faxed to it and filed. |
 | **Surgical Packet** | The picked surgery center's packet with the patient's details filled in | No Save to Chart. |
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
@@ -108,7 +116,9 @@ is clicked. Email and fax ask first.
   letterhead image the practice name and address from the Letters tab are printed instead.
 * **Forms**: add the PDF for each kind. It must be a *fillable* PDF. **Fields…** lists the form's boxes and
   what goes in each; the app guesses from the boxes' names and you correct it once.
-* **Pickers' lists**: the surgery centers and the insurance companies.
+* **Pickers' lists**: the surgery centers and the insurance companies, each sent to by fax or by email.
+* **Send the finished form to**: for a form without a picker (DMV, Low Vision), the one place it goes,
+  by fax or by email.
 * **Handouts**: the PDFs to choose from.
 * **More kinds of document**: adds a new button with its own form, no programming needed.
 * **Referral directory**: import a list of doctors saved as CSV (columns Name, Specialty, Group, Phone, Fax,
@@ -176,6 +186,32 @@ Only its sign-in and its settings screen moved (to the Settings window).
    once more. This is what happens when the patient cannot be identified, the PDF cannot be read, a safe
    redacted copy cannot be made, or DrChrono refuses the upload. In a multi-patient PDF the patients
    that were identified are still filed, and the original goes to Not Filed for the rest.
+
+### New patients
+
+A referral often names someone who has no chart yet. When a document in the watched folder (or the fax
+folder) gives a patient's **name, date of birth and sex**, and no patient in DrChrono has that name, the app:
+
+1. **makes the chart** (name, date of birth, sex, and the patient's phone and email when the document
+   labels them as the patient's);
+2. **files the PDF** in the new chart;
+3. **creates a task** for the Front Office group to contact the patient to schedule;
+4. **emails the patient** that they were referred for retina care and can call (949) 732-0201 or visit
+   RetinaOC.com/appointment. The email does not name the patient.
+
+Limits, on purpose:
+
+* **Possible duplicate**: if a patient with the same date of birth has a similar first or last name (a
+  spelling a letter or two off, a changed surname), the chart is still made, **no email is sent**, and the
+  task is titled as a possible duplicate and lists the chart to compare with.
+* A patient with the same name and a *different* date of birth is not treated as new. The document goes to
+  Not Filed for a person to decide, as before.
+* The email goes only to an address the document labels as the patient's, or to the single address in the
+  document when it is not on a line about the sending office.
+* EOBs, prior authorizations, insurance cards and documents naming several patients never make a chart.
+* In **test mode** no chart is made; the log says one would have been.
+* Both parts can be turned off, and the email reworded, in Settings > Chart Filer > New patients. A new
+  chart belongs to the doctor set in Settings > Sign-In.
 
 ### The fax folder (surgery centers)
 

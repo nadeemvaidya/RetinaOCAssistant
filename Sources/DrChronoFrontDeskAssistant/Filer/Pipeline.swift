@@ -360,14 +360,37 @@ final class Pipeline {
         for (i, b) in blocks.enumerated() {
             let who = multi ? "patient \(i + 1) of \(blocks.count): " : ""
 
-            // 1. Who is it? Without a confirmed patient nothing is uploaded.
-            guard case .confident(let patient, let basis) = resolutions[i] else {
+            // 1. Who is it? Without a confirmed patient nothing is uploaded. A referral for someone with
+            //    no chart at all gets a new chart, when it gives enough to make one.
+            var known: (patient: PatientRecord, basis: String)?
+            var fresh: NewChart?
+            if case .confident(let p, let how) = resolutions[i] {
+                known = (p, how)
+                // A chart this app made for this very file, whose filing was cut short before the task:
+                // pick up where it stopped.
+                if store.done("\(job.sha)|newpatient") == String(p.id), store.done("\(job.sha)|newpatient-task") == nil,
+                   let d = NewPatientFinder.details(candidate: b.candidate, text: text) {
+                    let sameDay = try await api.patients(dob: d.dob.iso).filter { $0.id != p.id }
+                    fresh = NewChart(patient: p, details: d, lookalikes: DuplicateCheck.possible(d, sameDOB: sameDay))
+                }
+            } else if kind == .general && !multi && job.cfg.createNewPatients {
+                do {
+                    fresh = try await newChart(job, candidate: b.candidate, text: text)
+                } catch {
+                    if Self.isTransient(error) { throw error }
+                    log(.error, "File \(job.ref): a new chart could not be created - \(Self.say(error))")
+                }
+                if let made = fresh { known = (made.patient, "a new chart made from the document") }
+            }
+            guard let hit = known else {
                 var why = "the patient could not be identified"
                 var likely: PatientRecord?
                 if case .doubtful(let w, let l) = resolutions[i] { why = w; likely = l }
                 fail(job, kind: kind, who + why, patient: likely?.id)
                 continue
             }
+            let patient = hit.patient
+            let basis = hit.basis
 
             // 2. The file for this patient: the whole PDF, or a copy with everyone else blacked out.
             var piece = staged
@@ -392,6 +415,7 @@ final class Pipeline {
             do {
                 try await file(job, pdf: pdf, kind: kind, eob: eob, trusted: trusted, block: b, index: i,
                                multi: multi, piece: piece, patient: patient, basis: basis, fullText: text)
+                if let made = fresh { await welcome(job, made) }
             } catch {
                 if Self.isTransient(error) { throw error }
                 fail(job, kind: kind, who + "DrChrono did not accept the upload - \(Self.say(error))",
@@ -410,6 +434,115 @@ final class Pipeline {
         }
         try await createTasks(job)
         return finish(job)
+    }
+
+    // MARK: new patients
+
+    /// A chart the app has just made, and what is known about the person.
+    private struct NewChart {
+        let patient: PatientRecord
+        let details: NewPatientDetails
+        /// Existing patients born the same day with a similar name.
+        let lookalikes: [PatientRecord]
+    }
+
+    /// Makes a chart for the patient named on a document, when nobody in DrChrono has that name and the
+    /// document gives a name, a date of birth and the sex. nil when it does not apply.
+    private func newChart(_ job: Job, candidate: PatientCandidate, text: String) async throws -> NewChart? {
+        guard let d = NewPatientFinder.details(candidate: candidate, text: text) else { return nil }
+        // Looked up again here, so a chart is made only when no patient has this name at all. A patient
+        // with this name and another date of birth is left for a person to sort out.
+        let named = try await api.patients(last: candidate.last, first: candidate.first)
+            .filter { Resolver.nameMatches($0, candidate) }
+        guard named.isEmpty else { return nil }
+        let sameDay = try await api.patients(dob: d.dob.iso)
+        guard !sameDay.contains(where: { Resolver.nameMatches($0, candidate) }) else { return nil }
+        let lookalikes = DuplicateCheck.possible(d, sameDOB: sameDay)
+
+        if job.cfg.testMode {
+            job.simulated = true
+            log(.simulated, "TEST MODE - File \(job.ref): would create a new patient chart"
+                + (lookalikes.isEmpty ? "" : " (possible duplicate of patient \(lookalikes.map { String($0.id) }.joined(separator: ", ")))"))
+            return nil
+        }
+        var doctor = job.cfg.doctorID
+        if doctor == nil { doctor = try await api.firstDoctorID() }
+        guard let owner = doctor else {
+            log(.error, "File \(job.ref): no doctor is set for new charts (Settings > Sign-In), so none was created")
+            return nil
+        }
+        let made = try await api.createPatient(d, doctor: owner)
+        store.markDone("\(job.sha)|newpatient", String(made.id))
+        log(.ok, "File \(job.ref): new chart created, patient \(made.id)"
+            + (lookalikes.isEmpty ? "" : " - POSSIBLE DUPLICATE of patient \(lookalikes.map { String($0.id) }.joined(separator: ", "))"))
+        return NewChart(patient: made, details: d, lookalikes: lookalikes)
+    }
+
+    /// After the document is in the new chart: the email to the patient (when it is safe to send one),
+    /// then a task for staff to call them.
+    private func welcome(_ job: Job, _ chart: NewChart) async {
+        let cfg = job.cfg
+        let id = chart.patient.id
+        var emailLine = "No email was sent: the document gives no email address that is clearly the patient's."
+        if !chart.lookalikes.isEmpty {
+            emailLine = "No email was sent, because this may be a duplicate chart."
+        } else if !cfg.emailNewPatients {
+            emailLine = "No email was sent (turned off in Settings)."
+        } else if let to = chart.details.email {
+            let key = "\(job.sha)|newpatient-email"
+            let sender = cfg.faxFrom.trimmingCharacters(in: .whitespaces).lowercased()
+            let signedIn = (await mail.signedInEmail() ?? "").lowercased()
+            if store.done(key) != nil {
+                emailLine = "The patient was emailed how to book."
+            } else if signedIn.isEmpty || !(signedIn == sender || cfg.faxFromIsAlias) {
+                emailLine = "No email was sent: this Mac is not signed in to Google as the sender in Settings."
+            } else {
+                do {
+                    let subject = cfg.newPatientSubject.trimmingCharacters(in: .whitespaces)
+                    let sent = try await mail.send(mime: WelcomeEmail.mime(from: cfg.faxFrom, to: to,
+                        subject: subject.isEmpty ? "Your referral" : subject, body: cfg.newPatientBody))
+                    store.markDone(key, sent)
+                    emailLine = "The patient was emailed how to book."
+                    log(.ok, "File \(job.ref): booking email sent to new patient \(id) (Gmail message \(sent))")
+                } catch {
+                    emailLine = "The booking email could not be sent."
+                    log(.error, "File \(job.ref): the booking email to new patient \(id) was not sent - "
+                        + ((error as? MailError)?.description ?? "unexpected problem"))
+                }
+            }
+        }
+
+        let taskKey = "\(job.sha)|newpatient-task"
+        if store.done(taskKey) != nil { return }
+        var note = ["A new chart was made from a document saved in the watched folder (file \(job.ref)). The document is in the chart.",
+                    "Please contact the patient to schedule an appointment."]
+        if let phone = chart.details.phone { note.append("Phone on the document: \(phone)") }
+        if let email = chart.details.email { note.append("Email on the document: \(email)") }
+        note.append(emailLine)
+        if !chart.lookalikes.isEmpty {
+            note.append("POSSIBLE DUPLICATE: same date of birth and a similar name as patient "
+                + chart.lookalikes.map { String($0.id) }.joined(separator: ", ")
+                + ". Check before contacting, and merge the charts if they are the same person.")
+        }
+        do {
+            if taskStatusID == nil { taskStatusID = try await api.openTaskStatusID() }
+            if userID == nil { userID = try await api.currentUserID() }
+            if groupName != cfg.taskGroupName {
+                groupID = try await api.userGroupID(named: cfg.taskGroupName)
+                groupName = cfg.taskGroupName
+            }
+            guard let status = taskStatusID else { throw DCError.unexpected("DrChrono has no task status to use") }
+            let task = try await api.createTask(title: chart.lookalikes.isEmpty ? "New referral: contact the patient to schedule"
+                                                    : "New referral (possible duplicate chart): check, then contact the patient",
+                                                statusID: status, assigneeUser: userID, assigneeGroup: groupID,
+                                                note: note.joined(separator: "\n"), patient: id, document: nil)
+            store.markDone(taskKey, String(task))
+            log(.ok, "File \(job.ref): DrChrono task \(task) created to contact new patient \(id)")
+        } catch {
+            log(.error, "File \(job.ref): the task to contact new patient \(id) could not be created - \(Self.say(error))")
+            job.attention.append((job.staged, DocKind.general.label,
+                                  "a new chart was made and the document filed, but the task to contact the patient could not be created - \(Self.say(error))", id))
+        }
     }
 
     // MARK: insurance cards

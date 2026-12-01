@@ -69,6 +69,15 @@ public struct Config: Codable, Equatable {
     /// In test mode faxes go to this number instead of the surgery center. Empty = faxes are only simulated.
     public var faxTestNumber = ""
     public var googlePort = 8766
+    /// Make a chart for a referral whose patient is not in DrChrono, when it gives a name, date of birth and sex.
+    public var createNewPatients = true
+    /// Email the new patient how to book, when the document gives their email and nobody could be a duplicate.
+    public var emailNewPatients = true
+    /// Neither names the patient.
+    public var newPatientSubject = "Your referral to Retina Orange County"
+    public var newPatientBody = "You were referred to us for retina care. To schedule your appointment, please call our office at (949) 732-0201 or visit RetinaOC.com/appointment.\n\nRetina Orange County"
+    /// The doctor a new chart belongs to (from the app's shared settings; not saved here).
+    public var doctorID: Int?
 
     public init() {}
 
@@ -93,6 +102,11 @@ public struct Config: Codable, Equatable {
         faxTags = try c.decodeIfPresent([String].self, forKey: .faxTags) ?? ["surgical forms"]
         faxTestNumber = try c.decodeIfPresent(String.self, forKey: .faxTestNumber) ?? ""
         googlePort = try c.decodeIfPresent(Int.self, forKey: .googlePort) ?? 8766
+        createNewPatients = try c.decodeIfPresent(Bool.self, forKey: .createNewPatients) ?? true
+        emailNewPatients = try c.decodeIfPresent(Bool.self, forKey: .emailNewPatients) ?? true
+        newPatientSubject = try c.decodeIfPresent(String.self, forKey: .newPatientSubject) ?? "Your referral to Retina Orange County"
+        newPatientBody = try c.decodeIfPresent(String.self, forKey: .newPatientBody) ?? Config().newPatientBody
+        doctorID = try c.decodeIfPresent(Int.self, forKey: .doctorID)
     }
 
     public var redirectURI: String { "http://localhost:\(redirectPort)/callback" }

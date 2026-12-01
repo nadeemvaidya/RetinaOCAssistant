@@ -293,6 +293,59 @@ expect(!CardParser.replaces(existing: [:], card: cc), "card: an empty slot is no
 expect(InsuranceSlot.allCases.map { $0.field } == ["primary_insurance", "secondary_insurance", "tertiary_insurance"],
        "card: DrChrono field names for the three insurances")
 
+// MARK: new patients
+
+do {
+    let referral = page([
+        "Coastal Family Medicine    Fax 949-555-0199   office@coastalfm.example",
+        "REFERRAL",
+        "Patient: DOE, JANE",
+        "DOB: 03/07/1950   Sex: F",
+        "Home phone: (714) 555-0100",
+        "Patient email: Jane.Doe@example.com",
+        "Reason: retinal evaluation",
+    ])
+    let text = referral.map { $0.text }.joined(separator: "\n")
+    let blocks = PatientFinder.blocks(in: referral)
+    expect(blocks.count == 1, "new patient: one patient named on the referral")
+    if let c = blocks.first?.candidate {
+        let d = NewPatientFinder.details(candidate: c, text: text)
+        expect(d?.first == "Jane" && d?.last == "Doe", "new patient: name put in ordinary capitals")
+        expect(d?.dob.iso == "1950-03-07" && d?.sex == "Female", "new patient: date of birth and sex")
+        expect(d?.email == "jane.doe@example.com", "new patient: the email labelled as the patient's, not the office's")
+        expect(d?.phone == "714-555-0100", "new patient: the home phone, not the office fax")
+        expect(NewPatientFinder.details(candidate: c, text: text.replacingOccurrences(of: "Sex: F", with: "")) == nil,
+               "new patient: no chart without the sex")
+        var noDOB = c
+        noDOB.dob = nil
+        expect(NewPatientFinder.details(candidate: noDOB, text: text) == nil, "new patient: no chart without a date of birth")
+        if let d = d {
+            let others = [PatientRecord(id: 1, doctor: 9, first: "Jayne", last: "Doe", dob: "1950-03-07"),
+                          PatientRecord(id: 2, doctor: 9, first: "Robert", last: "Nguyen", dob: "1950-03-07"),
+                          PatientRecord(id: 3, doctor: 9, first: "Jane", last: "Smith-Doe", dob: "1950-03-07"),
+                          PatientRecord(id: 4, doctor: 9, first: "Maria", last: "Dow", dob: "1950-03-07")]
+            expect(DuplicateCheck.possible(d, sameDOB: others).map { $0.id } == [1, 3, 4],
+                   "new patient: same birthday with a similar first or last name is a possible duplicate")
+            expect(DuplicateCheck.possible(d, sameDOB: [others[1]]).isEmpty, "new patient: a different person born the same day is not")
+        }
+    }
+    expect(NewPatientFinder.sex(in: "Gender: Male") == "Male" && NewPatientFinder.sex(in: "Sex: M\nSex: F") == nil
+           && NewPatientFinder.sex(in: "female patient") == nil, "new patient: sex only when stated once, with a label")
+    expect(NewPatientFinder.email(in: "Email: pat@example.com") == "pat@example.com", "new patient: the only email, on a plain line")
+    expect(NewPatientFinder.email(in: "Office email: front@clinic.example") == nil, "new patient: an office's email is not the patient's")
+    expect(NewPatientFinder.email(in: "Email: a@example.com\nEmail: b@example.com") == nil, "new patient: two emails, neither labelled")
+    expect(NewPatientFinder.phone(in: "Phone: 949-555-0101") == nil, "new patient: an unlabelled phone is not taken")
+    expect(DuplicateCheck.similar("Hernandez", "Hernandes") && DuplicateCheck.similar("Li", "Lin")
+           && !DuplicateCheck.similar("Garcia", "Nguyen"), "new patient: spelling distance")
+    let welcome = String(decoding: WelcomeEmail.mime(from: "a@x.com", to: "b@y.com", subject: Config().newPatientSubject,
+                                                    body: Config().newPatientBody), as: UTF8.self)
+    expect(welcome.contains("To: b@y.com\r\n") && welcome.contains("Subject: Your referral to Retina Orange County\r\n")
+           && !welcome.contains("multipart"), "new patient: plain booking email")
+    expect(Config().newPatientBody.contains("(949) 732-0201") && Config().newPatientBody.contains("RetinaOC.com/appointment"),
+           "new patient: the email says how to book")
+    expect(Config().createNewPatients && Config().emailNewPatients, "new patient: on by default")
+}
+
 expect(Rx.badPatterns.isEmpty, "every search pattern compiled (bad: \(Rx.badPatterns))")
 
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")

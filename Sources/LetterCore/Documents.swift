@@ -30,7 +30,7 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
     /// What the picker is called when this kind has a list to choose from ("Surgery center"); empty = no picker.
     public var choiceLabel = ""
     public var offersChart = true
-    /// Save to the chart as soon as it is printed.
+    /// No longer used: every kind that offers Save to Chart is saved once it is printed, emailed or faxed.
     public var chartOnPrint = false
     /// Read the vision fields from the visit's note before filling the form.
     public var usesVision = false
@@ -166,18 +166,32 @@ public struct FormVariable: Identifiable, Equatable, Sendable {
 
 /// A person or place picked for a form: a surgery center, an insurance company.
 public struct FormChoice: Codable, Identifiable, Equatable, Sendable {
+    public enum Delivery: String, Codable, Sendable { case fax, email }
     public var id = UUID()
     public var name = ""
     public var fax = ""
     public var phone = ""
+    /// Where the finished form goes when `delivery` is `.email`.
+    public var email = ""
+    /// How the finished form is sent to this place.
+    public var delivery: Delivery = .fax
     public init() {}
-    public init(name: String, fax: String = "", phone: String = "") { self.name = name; self.fax = fax; self.phone = phone }
+    public init(name: String, fax: String = "", phone: String = "", email: String = "", delivery: Delivery = .fax) {
+        self.name = name; self.fax = fax; self.phone = phone; self.email = email; self.delivery = delivery
+    }
+
+    /// Whether there is anywhere to send to: a fax number or an email address, whichever is chosen.
+    public var canSend: Bool {
+        delivery == .email ? Outbound.emailAddress(email) != nil : FaxNumber.ten(fax) != nil
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         fax = try c.decodeIfPresent(String.self, forKey: .fax) ?? ""
         phone = try c.decodeIfPresent(String.self, forKey: .phone) ?? ""
+        email = try c.decodeIfPresent(String.self, forKey: .email) ?? ""
+        delivery = (try? c.decodeIfPresent(Delivery.self, forKey: .delivery)) ?? .fax
     }
 }
 
@@ -346,6 +360,8 @@ public struct DocSettings: Codable, Equatable, Sendable {
     public var templates: [String: [TemplateFile]] = [:]
     /// The picker's list for each kind that has one (surgery centers, insurance companies).
     public var choices: [String: [FormChoice]] = [:]
+    /// Where each kind of form is sent when it has no picker: one place, by fax or by email.
+    public var destinations: [String: FormChoice] = [:]
     public var handouts: [TemplateFile] = []
     /// Kinds added in Settings: PDF forms with the patient's details filled in.
     public var customTypes: [DocumentType] = []
@@ -370,6 +386,7 @@ public struct DocSettings: Codable, Equatable, Sendable {
         signatureFile = try c.decodeIfPresent(String.self, forKey: .signatureFile) ?? ""
         templates = try c.decodeIfPresent([String: [TemplateFile]].self, forKey: .templates) ?? [:]
         choices = try c.decodeIfPresent([String: [FormChoice]].self, forKey: .choices) ?? [:]
+        destinations = try c.decodeIfPresent([String: FormChoice].self, forKey: .destinations) ?? [:]
         handouts = try c.decodeIfPresent([TemplateFile].self, forKey: .handouts) ?? []
         customTypes = try c.decodeIfPresent([DocumentType].self, forKey: .customTypes) ?? []
         visionFields = try c.decodeIfPresent([String: String].self, forKey: .visionFields) ?? d.visionFields

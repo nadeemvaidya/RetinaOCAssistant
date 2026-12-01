@@ -2,7 +2,44 @@ import AppKit
 import CoreText
 import LetterCore
 import PDFKit
+import SwiftUI
 import UniformTypeIdentifiers
+
+/// A PDF on screen whose form boxes can be typed in. It is loaded once for each `id`, so what has been
+/// typed stays when the rest of the window redraws. `register` is given a way to read the PDF as it stands.
+struct EditablePDF: NSViewRepresentable {
+    let id: UUID
+    let data: Data
+    let register: (@escaping () -> Data?) -> Void
+
+    final class Coordinator {
+        var shown: UUID?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        load(view, context.coordinator)
+        return view
+    }
+
+    func updateNSView(_ view: PDFView, context: Context) {
+        if context.coordinator.shown != id { load(view, context.coordinator) }
+    }
+
+    private func load(_ view: PDFView, _ coordinator: Coordinator) {
+        view.document = PDFDocument(data: data)
+        coordinator.shown = id
+        register { [weak view] in
+            // Leaving the box being typed in puts its text into the document.
+            view?.window?.makeFirstResponder(nil)
+            return view?.document?.dataRepresentation()
+        }
+    }
+}
 
 /// The PDF work for the visit documents: filling forms, short letters, joining, printing and saving.
 enum DocPDF {

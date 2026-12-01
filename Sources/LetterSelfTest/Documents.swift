@@ -101,6 +101,13 @@ func documentChecks() {
     expect(!faxText.contains("Amy Wu") && !faxText.contains("Bob Jones"), "the fax does not name the other choices")
     expect(!fax.footer.isEmpty && forPatient.footer.isEmpty, "confidentiality footer on the fax only")
 
+    // Where a form is sent
+    expect(FormChoice(name: "DMV", fax: "916-555-0100").canSend && !FormChoice(name: "DMV", fax: "555").canSend, "a place needs a ten-digit fax number")
+    expect(FormChoice(name: "Clinic", email: "forms@clinic.example", delivery: .email).canSend
+           && !FormChoice(name: "Clinic", fax: "9165550100", delivery: .email).canSend, "or, by email, a valid address")
+    let oldChoice = try? JSONDecoder().decode(FormChoice.self, from: Data(#"{"name": "Center A", "fax": "7145550123"}"#.utf8))
+    expect(oldChoice?.delivery == .fax && oldChoice?.email == "", "a place saved before email existed loads as fax")
+
     // Email
     same(Outbound.emailAddress(" pat@example.com "), "pat@example.com", "email accepted")
     expect(Outbound.emailAddress("pat@example") == nil && Outbound.emailAddress("a b@example.com") == nil, "bad emails refused")

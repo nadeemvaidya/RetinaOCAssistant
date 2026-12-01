@@ -22,6 +22,10 @@ struct DocumentsSettingsTab: View {
         Binding(get: { docs.settings.templates[type] ?? [] }, set: { docs.settings.templates[type] = $0 })
     }
 
+    private func destination(_ type: String) -> Binding<FormChoice> {
+        Binding(get: { docs.settings.destinations[type] ?? FormChoice() }, set: { docs.settings.destinations[type] = $0 })
+    }
+
     private func choices(_ type: String) -> Binding<[FormChoice]> {
         Binding(get: { docs.settings.choices[type] ?? [] }, set: { docs.settings.choices[type] = $0 })
     }
@@ -87,12 +91,15 @@ struct DocumentsSettingsTab: View {
                     Divider()
                     Text("\(type.choiceLabel) list").font(.callout.weight(.semibold))
                     ForEach(choices(type.id)) { c in
-                        ChoiceRow(choice: c) { choices(type.id).wrappedValue.removeAll { $0.id == c.wrappedValue.id } }
+                        ChoiceRow(choice: c, onRemove: { choices(type.id).wrappedValue.removeAll { $0.id == c.wrappedValue.id } })
                     }
                     Button("Add") { choices(type.id).wrappedValue.append(FormChoice()) }
-                    note("These are what the picker offers. A form labelled with one of these names is used for it; the unlabelled form is used for the rest.")
+                    note("These are what the picker offers, each with how its form is sent: by fax or by email. A form labelled with one of these names is used for it; the unlabelled form is used for the rest.")
                 } else {
-                    note("The form must be a fillable PDF. Fields… shows which of the patient's details goes in each box.")
+                    Divider()
+                    Text("Send the finished form to").font(.callout.weight(.semibold))
+                    ChoiceRow(choice: destination(type.id), onRemove: nil)
+                    note("Optional. With a name and a fax number or an email address here, the finished form gets a Fax or Email button for this place. The form must be a fillable PDF; Fields… shows which of the patient's details goes in each box.")
                 }
             }
             .padding(6)
@@ -234,14 +241,26 @@ struct CustomTypeRow: View {
 /// One entry in a picker's list.
 struct ChoiceRow: View {
     @Binding var choice: FormChoice
-    let onRemove: () -> Void
+    /// nil for a single place that cannot be removed.
+    let onRemove: (() -> Void)?
 
     var body: some View {
         HStack {
             TextField("Name", text: $choice.name)
-            TextField("Fax", text: $choice.fax).frame(width: 130)
-            TextField("Phone", text: $choice.phone).frame(width: 130)
-            Button("Remove") { onRemove() }
+            Picker("Send by", selection: $choice.delivery) {
+                Text("Fax").tag(FormChoice.Delivery.fax)
+                Text("Email").tag(FormChoice.Delivery.email)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 110)
+            if choice.delivery == .email {
+                TextField("Email address", text: $choice.email).frame(width: 200)
+            } else {
+                TextField("Fax number", text: $choice.fax).frame(width: 130)
+            }
+            TextField("Phone", text: $choice.phone).frame(width: 120)
+            if let remove = onRemove { Button("Remove") { remove() } }
         }
     }
 }

@@ -106,6 +106,21 @@ struct FilerSettingsTab: View {
                     .padding(6)
                 }
 
+                GroupBox("New patients") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)
+                        Text("Only when the document gives the name, the date of birth and the sex, and no patient has that name. The document is filed in the new chart and a task asks \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients never make a chart.")
+                            .font(.caption).foregroundColor(.secondary)
+                        Toggle("Email the new patient how to book", isOn: $model.cfg.emailNewPatients)
+                            .disabled(!model.cfg.createNewPatients)
+                        HStack { Text("Subject"); TextField("Subject", text: $model.cfg.newPatientSubject) }
+                        HStack { Text("Text"); TextField("Text", text: $model.cfg.newPatientBody) }
+                        Text("Sent only when the document shows an email address that is clearly the patient's, and no existing patient has the same date of birth and a similar name. When there is such a patient the chart is still made, the task says it may be a duplicate, and no email goes out. Keep the patient's name out of the subject and the text.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+
                 GroupBox("Safety") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle("Test mode: write to DrChrono only for the test patient, and simulate everything else", isOn: $model.cfg.testMode)

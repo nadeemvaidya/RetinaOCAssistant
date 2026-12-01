@@ -59,9 +59,14 @@ struct OutputBar: View {
     @State private var emailTo = ""
     @State private var confirmEmail = false
     @State private var confirmFax = false
+    @State private var confirmPlace = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let job = docs.job, job.type.offersChart, !docs.savedToChart {
+                Text("Printing, emailing or faxing this also saves a copy to the chart, as it is on screen then.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
             ForEach(docs.notes) { note in
                 Text(note.text).font(.callout).foregroundColor(note.failed ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -70,7 +75,7 @@ struct OutputBar: View {
                 if docs.busy { ProgressView().controlSize(.small) }
                 if let job = docs.job {
                     Button("Print") { Task { await docs.printOut() } }
-                        .help(job.type.chartOnPrint && job.type.offersChart ? "Prints, then saves a copy to the chart" : "Print")
+                        .help(job.type.offersChart ? "Prints, then saves a copy to the chart" : "Print")
                     Button("Save to PDF") { docs.savePDF() }
                     TextField("Email address", text: $emailTo).frame(width: 190)
                     Button("Email") { confirmEmail = true }
@@ -79,6 +84,13 @@ struct OutputBar: View {
                         Button(docs.faxed ? "Faxed" : "Fax Request") { confirmFax = true }
                             .disabled(docs.faxed || docs.busy)
                             .help("Fax the referral request to \(who.name)")
+                    }
+                    if let place = job.sendTo {
+                        Button(docs.sentToPlace ? "Sent" : (place.delivery == .email ? "Email to \(place.name)" : "Fax to \(place.name)")) {
+                            confirmPlace = true
+                        }
+                        .disabled(docs.sentToPlace || docs.busy)
+                        .help(place.delivery == .email ? "Email this form to \(place.email)" : "Fax this form to \(FaxNumber.pretty(place.fax))")
                     }
                     if job.type.offersChart {
                         Button(docs.savedToChart ? "Saved to Chart" : "Save to Chart") { Task { await docs.saveToChart() } }
@@ -104,6 +116,20 @@ struct OutputBar: View {
         } message: {
             Text(faxText)
         }
+        .alert(docs.testMode ? "Test mode: nothing goes to the real place" : "Send this form?", isPresented: $confirmPlace) {
+            Button(docs.testMode ? "Continue" : "Send") { Task { await docs.sendToPlace() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(placeText)
+        }
+    }
+
+    private var placeText: String {
+        guard let place = docs.job?.sendTo else { return "" }
+        if place.delivery == .email {
+            return "The form, with the patient's details, is emailed to \(place.name) at \(place.email) as an ordinary attachment. Ordinary email is not encrypted end to end; use it only for a place that has agreed to receive forms that way."
+        }
+        return "The form, with the patient's details, is faxed to \(place.name) at \(FaxNumber.pretty(place.fax)). Check the number before faxing."
     }
 
     private var faxText: String {
@@ -151,7 +177,7 @@ struct DocSheet: View {
                 .frame(width: 360)
                 Divider()
                 if let job = docs.job {
-                    PDFPreview(data: job.pdf)
+                    EditablePDF(id: job.id, data: job.pdf) { docs.livePDF = $0 }
                 } else {
                     Text(docs.loading ? "Reading the patient's details from DrChrono…" : "Nothing to show yet")
                         .foregroundColor(.secondary)
@@ -199,7 +225,7 @@ struct DocSheet: View {
             Divider()
             switch target.type.style {
             case .workExcuse:
-                Text("Printing this letter also saves a copy to the chart.").font(.caption).foregroundColor(.secondary)
+                Text("The date and the wording come from Settings > Documents.").font(.caption).foregroundColor(.secondary)
             case .pdfForm: formSetup
             case .handouts: handoutSetup
             case .referralRequest: referralSetup(p)
@@ -226,7 +252,7 @@ struct DocSheet: View {
                 }
             }
         }
-        Text("The patient's details are filled in from DrChrono. Check the form before it goes anywhere.")
+        Text("The patient's details are filled in from DrChrono. Click a box in the form to type in it or correct it; what you type is what is printed, sent and saved.")
             .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -316,7 +342,7 @@ struct LetterOutputSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let job = docs.job { PDFPreview(data: job.pdf) }
+            if let job = docs.job { EditablePDF(id: job.id, data: job.pdf) { docs.livePDF = $0 } }
             Divider()
             OutputBar(onDone: onDone)
         }

@@ -26,6 +26,8 @@ struct OutputJob: Identifiable {
     /// Set when there is something to fax: who to, and what (which may differ from what the patient gets).
     var faxTo: Contact?
     var faxPDF: Data?
+    /// Where this kind of form is sent (Settings > Documents), by fax or by email; nil when nowhere is set.
+    var sendTo: FormChoice?
 }
 
 /// One line of what was done with a document.
@@ -55,6 +57,9 @@ final class DocumentsModel: ObservableObject {
     @Published var busy = false
     @Published var savedToChart = false
     @Published var faxed = false
+    @Published var sentToPlace = false
+    /// Set by the preview on screen: gives the PDF with whatever has been typed into its boxes.
+    var livePDF: (() -> Data?)?
 
     let session: Session
     let letters: LettersModel
@@ -155,6 +160,8 @@ final class DocumentsModel: ObservableObject {
         busy = false
         savedToChart = false
         faxed = false
+        sentToPlace = false
+        livePDF = nil
     }
 
     /// Reads the patient's details (and, for forms that use them, the note's vision fields).
@@ -206,14 +213,14 @@ final class DocumentsModel: ObservableObject {
                       signature: settings.signatureFile.isEmpty ? nil : url(settings.signatureFile))
     }
 
-    private func finish(_ pdf: Data, faxTo: Contact? = nil, faxPDF: Data? = nil) {
+    private func finish(_ pdf: Data, faxTo: Contact? = nil, faxPDF: Data? = nil, sendTo: FormChoice? = nil) {
         guard let t = target, let p = patient else { return }
         resetOutput()
         guard pdf.count > 200 else {
             notes = [OutputNote(text: "The PDF could not be made.", failed: true)]
             return
         }
-        job = OutputJob(type: t.type, patientID: p.id, day: t.day, pdf: pdf, emailTo: p.email, faxTo: faxTo, faxPDF: faxPDF)
+        job = OutputJob(type: t.type, patientID: p.id, day: t.day, pdf: pdf, emailTo: p.email, faxTo: faxTo, faxPDF: faxPDF, sendTo: sendTo)
     }
 
     func makeWorkExcuse() {
@@ -248,7 +255,9 @@ final class DocumentsModel: ObservableObject {
         let variables = FormVariables.values(patient: p, visitDay: t.day, today: Date(), doctorName: doctorName,
                                              practiceName: letters.cfg.letter.practiceName, practiceLines: practiceLines,
                                              vision: vision, choice: choice)
-        finish(DocPDF.fill(pdf, values: template.fieldValues(variables)) ?? Data())
+        // A picked surgery center or insurer is where the form goes; otherwise the one place set for this kind.
+        let place = [choice, settings.destinations[t.type.id]].compactMap { $0 }.first { $0.canSend }
+        finish(DocPDF.fill(pdf, values: template.fieldValues(variables)) ?? Data(), sendTo: place)
         if job != nil && template.mapping.isEmpty {
             notes = [OutputNote(text: "This PDF has no fillable fields matched to the patient's details, so it is shown as it is. Match its fields in Settings > Documents.")]
         }
@@ -269,16 +278,29 @@ final class DocumentsModel: ObservableObject {
 
     private func say(_ text: String, failed: Bool = false) { notes.append(OutputNote(text: text, failed: failed)) }
 
+    /// The PDF as it stands, with anything typed into its boxes on screen.
+    private func current(_ j: OutputJob) -> Data {
+        if let edited = livePDF?(), edited.count > 200 { return edited }
+        return j.pdf
+    }
+
+    /// Once a document has gone out (printed, emailed or faxed), a copy goes in the chart, for the kinds
+    /// that are kept there.
+    private func chartAfterSending() async {
+        guard let j = job, j.type.offersChart, !savedToChart else { return }
+        await saveToChart()
+    }
+
     func printOut() async {
         guard let j = job else { return }
-        guard DocPDF.printPDF(j.pdf) else { return }
+        guard DocPDF.printPDF(current(j)) else { return }
         say("Sent to the printer.")
-        if j.type.chartOnPrint && j.type.offersChart && !savedToChart { await saveToChart() }
+        await chartAfterSending()
     }
 
     func savePDF() {
         guard let j = job else { return }
-        if let url = DocPDF.save(j.pdf, suggestedName: j.type.fileName) { say("Saved as \(url.lastPathComponent).") }
+        if let url = DocPDF.save(current(j), suggestedName: j.type.fileName) { say("Saved as \(url.lastPathComponent).") }
     }
 
     /// Files the PDF in the patient's chart (Documents). Done once for each PDF.
@@ -293,7 +315,7 @@ final class DocumentsModel: ObservableObject {
         do {
             _ = try await letters.api.uploadDocument(patient: j.patientID, doctor: Int(letters.cfg.doctorID),
                                                     date: Days.iso(Date()), description: j.type.title,
-                                                    filename: j.type.fileName, pdf: j.pdf)
+                                                    filename: j.type.fileName, pdf: current(j))
             savedToChart = true
             say("Saved to the chart as \"\(j.type.title)\".")
         } catch {
@@ -314,53 +336,52 @@ final class DocumentsModel: ObservableObject {
         return nil
     }
 
-    func email(to typed: String) async {
-        guard let j = job, !busy else { return }
-        guard let to = Outbound.emailAddress(typed) else {
-            say("Not emailed: that is not a valid email address.", failed: true)
-            return
-        }
+    /// Emails a PDF as an attachment. true when Gmail took it.
+    private func sendEmail(_ pdf: Data, name: String, to: String, what: String) async -> Bool {
         if testMode {
-            say("TEST MODE: would email \(j.type.title) to \(to). Nothing was sent.")
-            return
+            say("TEST MODE: would email \(what) to \(to). Nothing was sent.")
+            return false
         }
         busy = true
         defer { busy = false }
         if let problem = await senderProblem() {
             say("Not emailed: " + problem, failed: true)
-            return
+            return false
         }
         let mime = Outbound.mime(from: letters.cfg.faxFrom, to: to,
                                  subject: settings.emailSubject.isEmpty ? "Document" : settings.emailSubject,
-                                 body: settings.emailBody, attachments: [(name: j.type.fileName, pdf: j.pdf)],
+                                 body: settings.emailBody, attachments: [(name: name, pdf: pdf)],
                                  boundary: "FDA-\(UUID().uuidString)")
         do {
             _ = try await session.mail.send(mime: mime)
             say("Emailed to \(to).")
+            return true
         } catch {
             say("Not emailed: " + session.describe(error), failed: true)
+            return false
         }
     }
 
-    /// Faxes the referral request to the doctor the patient is referred to. Once for each PDF.
-    func fax() async {
-        guard let j = job, let who = j.faxTo, let pdf = j.faxPDF, !faxed, !busy else { return }
+    enum FaxResult { case sent, test, notSent, unknown }
+
+    /// Faxes a PDF through Nextiva. In test mode it goes to the test number, or nowhere when none is set.
+    private func sendFax(_ pdf: Data, toName: String, number: String, what: String) async -> FaxResult {
         let cfg = letters.cfg
-        let name = who.name.isEmpty ? "the doctor" : who.name
-        guard let realTo = FaxRouter.address(fax: who.fax, domain: cfg.faxDomain) else {
+        let name = toName.isEmpty ? "the recipient" : toName
+        guard let realTo = FaxRouter.address(fax: number, domain: cfg.faxDomain) else {
             say("Not faxed: \(name) has no ten-digit fax number on record.", failed: true)
-            return
+            return .notSent
         }
         let testTo = FaxRouter.address(fax: cfg.faxTestNumber, domain: cfg.faxDomain)
         if cfg.testMode && testTo == nil {
-            say("TEST MODE: would fax the referral request to \(name) at \(FaxNumber.pretty(who.fax)). Nothing was sent.")
-            return
+            say("TEST MODE: would fax \(what) to \(name) at \(FaxNumber.pretty(number)). Nothing was sent.")
+            return .notSent
         }
         busy = true
         defer { busy = false }
         if let problem = await senderProblem() {
             say("Not faxed: " + problem, failed: true)
-            return
+            return .notSent
         }
         let subject = cfg.faxSubject.trimmingCharacters(in: .whitespaces)
         let mime = FaxRouter.mime(from: cfg.faxFrom, to: cfg.testMode ? (testTo ?? realTo) : realTo,
@@ -368,15 +389,54 @@ final class DocumentsModel: ObservableObject {
                                   boundary: "FDA-\(UUID().uuidString)")
         do {
             _ = try await session.mail.send(mime: mime)
-            faxed = true
-            say(cfg.testMode ? "TEST MODE: the referral request for \(name) went to the test fax number instead."
-                             : "Referral request handed to Nextiva for faxing to \(name).")
+            say(cfg.testMode ? "TEST MODE: \(what) for \(name) went to the test fax number instead."
+                             : "Handed to Nextiva for faxing to \(name).")
+            return cfg.testMode ? .test : .sent
         } catch let e as MailError {
-            // With no answer from Gmail it may have gone out; do not offer to send it again from here.
-            if case .unknownOutcome = e { faxed = true }
             say("Not faxed: " + e.description, failed: true)
+            // With no answer from Gmail it may have gone out; do not offer to send it again from here.
+            if case .unknownOutcome = e { return .unknown }
+            return .notSent
         } catch {
             say("Not faxed: " + session.describe(error), failed: true)
+            return .notSent
+        }
+    }
+
+    /// Emails the document to the address typed (the patient's, to start with).
+    func email(to typed: String) async {
+        guard let j = job, !busy else { return }
+        guard let to = Outbound.emailAddress(typed) else {
+            say("Not emailed: that is not a valid email address.", failed: true)
+            return
+        }
+        if await sendEmail(current(j), name: j.type.fileName, to: to, what: j.type.title) { await chartAfterSending() }
+    }
+
+    /// Faxes the referral request to the doctor the patient is referred to. Once for each PDF.
+    func fax() async {
+        guard let j = job, let who = j.faxTo, let pdf = j.faxPDF, !faxed, !busy else { return }
+        let result = await sendFax(pdf, toName: who.name, number: who.fax, what: "the referral request")
+        if result == .sent || result == .test || result == .unknown { faxed = true }
+        if result == .sent { await chartAfterSending() }
+    }
+
+    /// Sends the form to the place set for it in Settings, by fax or by email as chosen there. Once for each PDF.
+    func sendToPlace() async {
+        guard let j = job, let place = j.sendTo, !sentToPlace, !busy else { return }
+        if place.delivery == .email {
+            guard let to = Outbound.emailAddress(place.email) else {
+                say("Not emailed: the address saved for \(place.name) is not a valid email address.", failed: true)
+                return
+            }
+            if await sendEmail(current(j), name: j.type.fileName, to: to, what: j.type.title) {
+                sentToPlace = true
+                await chartAfterSending()
+            }
+        } else {
+            let result = await sendFax(current(j), toName: place.name, number: place.fax, what: j.type.title)
+            if result == .sent || result == .test || result == .unknown { sentToPlace = true }
+            if result == .sent { await chartAfterSending() }
         }
     }
 }

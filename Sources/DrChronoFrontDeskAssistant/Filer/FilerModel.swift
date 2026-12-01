@@ -88,6 +88,7 @@ final class FilerModel: ObservableObject {
         cfg.faxFromIsAlias = shared.faxFromIsAlias
         cfg.faxDomain = shared.faxDomain
         cfg.faxTestNumber = shared.faxTestNumber
+        cfg.doctorID = Int(shared.doctorID.trimmingCharacters(in: .whitespaces))
     }
 
     private var signedIn: Bool { session.signedIn }
