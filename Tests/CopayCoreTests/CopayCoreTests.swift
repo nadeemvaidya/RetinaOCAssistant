@@ -238,11 +238,12 @@ final class CopayCoreTests: XCTestCase {
     }
 
     func testCodeFilterLeavesOutReportingCodesByDefault() {
-        let f = CodeFilter(CodeFilter.defaults)
-        for code in ["M1146", "G2211", "g9903", "2022F", "4040f", "CASH", "phone"] {
+        let f = CodeFilter(CodeFilter.defaults, keep: CodeFilter.defaultKept)
+        for code in ["M1146", "G0008", "g9903", "2022F", "4040f", "CASH", "phone"] {
             XCTAssertTrue(f.contains(code), code)
         }
-        for code in ["92134", "67028", "J0178", "99214", "FM123"] {
+        XCTAssertTrue(CodeFilter(CodeFilter.defaults).contains("G2211"), "without the exception G2211 is a G code like any other")
+        for code in ["92134", "67028", "J0178", "99214", "FM123", "G2211", "g2211"] {
             XCTAssertFalse(f.contains(code), code)
         }
         XCTAssertFalse(CodeFilter(["*", " ", "**"]).contains("92134"), "a bare star leaves nothing out")

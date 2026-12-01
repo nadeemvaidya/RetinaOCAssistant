@@ -453,6 +453,7 @@ struct CopaySettingsTab: View {
     @EnvironmentObject var store: CopayStore
     @State private var hotAmount = ""
     @State private var ignoredCodes = ""
+    @State private var keptCodes = ""
 
     var body: some View {
         Form {
@@ -464,6 +465,9 @@ struct CopaySettingsTab: View {
             Section("Codes") {
                 TextField("Codes to leave out", text: $ignoredCodes)
                 Text("Separate with commas. These never count toward an estimate. A star stands for the rest of a code: M* and G* leave out every code starting with M or G, and *F every code ending in F. Remove one from the list to count those codes again.")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("Codes that always count", text: $keptCodes)
+                Text("Exact codes that count even when the list above would leave them out. G2211 is here because it is the one G code patients are charged for.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -479,6 +483,7 @@ struct CopaySettingsTab: View {
         .onAppear {
             hotAmount = String(Int(store.config.hotAmount))
             ignoredCodes = store.config.ignoredCodes.joined(separator: ", ")
+            keptCodes = store.config.keptCodes.joined(separator: ", ")
         }
     }
 
@@ -486,6 +491,8 @@ struct CopaySettingsTab: View {
         let amount = hotAmount.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
         if let value = Double(amount), value > 0 { store.config.hotAmount = value }
         store.config.ignoredCodes = ignoredCodes.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
+        store.config.keptCodes = keptCodes.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
         store.saveConfig()
         Task { await store.reload() }

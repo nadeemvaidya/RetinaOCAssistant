@@ -223,7 +223,7 @@ final class CopayStore: ObservableObject {
         return doctor.isEmpty ? [:] : ["doctor": doctor]
     }
 
-    private var ignoredCodes: CodeFilter { CodeFilter(config.ignoredCodes) }
+    private var ignoredCodes: CodeFilter { CodeFilter(config.ignoredCodes, keep: config.keptCodes) }
 
     private func isLocked(_ appointment: [String: Any]) -> Bool {
         ((appointment["clinical_note"] as? [String: Any])?["locked"] as? Bool) == true

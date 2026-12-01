@@ -29,6 +29,8 @@ enum AppFiles {
 struct CopayConfig: Codable, Equatable {
     var hotAmount: Double = 300                   // amounts at or above this show the hottest colour
     var ignoredCodes: [String] = CodeFilter.defaults
+    /// Codes that always count, even when a pattern above would leave them out.
+    var keptCodes: [String] = CodeFilter.defaultKept
     /// The M, G and F patterns were added to the list once (a list saved before they existed gains them).
     var patternDefaultsAdded = true
 
@@ -39,6 +41,7 @@ struct CopayConfig: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hotAmount = try c.decodeIfPresent(Double.self, forKey: .hotAmount) ?? 300
         ignoredCodes = try c.decodeIfPresent([String].self, forKey: .ignoredCodes) ?? CodeFilter.defaults
+        keptCodes = try c.decodeIfPresent([String].self, forKey: .keptCodes) ?? CodeFilter.defaultKept
         patternDefaultsAdded = try c.decodeIfPresent(Bool.self, forKey: .patternDefaultsAdded) ?? false
         if !patternDefaultsAdded {
             for p in ["M*", "G*", "*F"] where !ignoredCodes.contains(p) { ignoredCodes.append(p) }

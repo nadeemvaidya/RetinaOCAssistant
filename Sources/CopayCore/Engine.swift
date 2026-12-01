@@ -228,12 +228,17 @@ public struct CodeFilter: Equatable, Sendable {
     /// Left out unless Settings says otherwise: the practice's own CASH and PHONE lines, and reporting
     /// codes that carry no charge to the patient (M and G codes, and CPT II codes, which end in F).
     public static let defaults = ["CASH", "PHONE", "M*", "G*", "*F"]
+    /// Counted even though a pattern above would leave them out: G2211 is a G code the patient is charged for.
+    public static let defaultKept = ["G2211"]
 
+    private let kept: Set<String>
     private let exact: Set<String>
     private let prefixes: [String]
     private let suffixes: [String]
 
-    public init(_ patterns: [String]) {
+    /// `keep` lists exact codes that always count, whatever the patterns say.
+    public init(_ patterns: [String], keep: [String] = []) {
+        kept = Set(keep.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty })
         var exact = Set<String>(), prefixes: [String] = [], suffixes: [String] = []
         for raw in patterns {
             let p = raw.trimmingCharacters(in: .whitespaces).uppercased()
@@ -252,6 +257,7 @@ public struct CodeFilter: Equatable, Sendable {
 
     public func contains(_ code: String) -> Bool {
         let c = code.trimmingCharacters(in: .whitespaces).uppercased()
+        if kept.contains(c) { return false }
         return exact.contains(c) || prefixes.contains { c.hasPrefix($0) } || suffixes.contains { c.hasSuffix($0) }
     }
 }
