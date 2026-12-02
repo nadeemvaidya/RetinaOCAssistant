@@ -239,14 +239,16 @@ public enum LetterWriter {
     }
 
     /// A recipient's name taken apart. nil for an office, or a name that cannot be read as a person's.
-    private static func person(_ recipientName: String) -> (given: [String], last: String, kept: [String])? {
+    private static func person(_ recipientName: String) -> (given: [String], last: String, kept: [String], doctor: Bool)? {
         var name = recipientName.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return nil }
         let lower = " " + name.lowercased() + " "
         let places = ["center", "clinic", "group", "associates", "office", "hospital", "medical", "institute",
                       "health", "department", "pharmacy", "llc", "inc", "eye care", "optometry", "ophthalmology"]
         if places.contains(where: { lower.contains($0) }) { return nil }
+        var doctor = false
         if let r = name.range(of: "^(dr\\.?|doctor)\\s+", options: [.regularExpression, .caseInsensitive]) {
+            doctor = true
             name.removeSubrange(r)
         }
         // Credentials after a comma, or as trailing words: "Jane Smith, MD", "Jane Smith OD".
@@ -272,24 +274,27 @@ public enum LetterWriter {
             trailing.insert(words.removeLast(), at: 0)
         }
         guard let last = words.last, !last.isEmpty else { return nil }
-        // "Dr." already says what MD, DO or OD would; other letters after the name (NP, Jr) are kept.
-        let kept = (trailing + credentials).filter { !doctoral.contains(nameKey($0)) && !nameKey($0).isEmpty }
-        return (Array(words.dropLast()), last, kept)
+        // A doctoral degree (MD, DO, OD and the like) makes the person "Dr.", which then stands in for the
+        // letters. Anything else after the name (NP, PA, Jr) is kept as written, with no title added.
+        let after = (trailing + credentials).filter { !nameKey($0).isEmpty }
+        if after.contains(where: { doctoral.contains(nameKey($0)) }) { doctor = true }
+        return (Array(words.dropLast()), last, after.filter { !doctoral.contains(nameKey($0)) }, doctor)
     }
 
-    /// "Dear Dr. Smith:" for every person, whatever their credentials: it is better to be too respectful
-    /// than not enough. "To whom it may concern:" for an office or a name the app cannot read as a person.
+    /// "Dear Dr. Smith:" for a doctor (MD, DO, OD or another doctoral degree, or a name already written
+    /// with Dr.), otherwise "Dear Sam Lee:". "To whom it may concern:" for an office or a name the app
+    /// cannot read as a person.
     public static func salutation(for recipientName: String) -> String {
         guard let p = person(recipientName) else { return "To whom it may concern:" }
-        return "Dear Dr. \(p.last):"
+        return p.doctor ? "Dear Dr. \(p.last):" : "Dear \((p.given + [p.last]).joined(separator: " ")):"
     }
 
-    /// A person's name as it is written in a letter: "Dr. Jane Smith" (and "Dr. Sam Lee, NP").
-    /// An office's name is left as it is.
+    /// A person's name as it is written in a letter: "Dr. Jane Smith" for a doctor, "Sam Lee, NP" for
+    /// anyone else. An office's name is left as it is.
     public static func titled(_ recipientName: String) -> String {
         let name = recipientName.trimmingCharacters(in: .whitespaces)
         guard let p = person(name) else { return name }
-        let full = (["Dr."] + p.given + [p.last]).joined(separator: " ")
+        let full = ((p.doctor ? ["Dr."] : []) + p.given + [p.last]).joined(separator: " ")
         return p.kept.isEmpty ? full : full + ", " + p.kept.joined(separator: ", ")
     }
 

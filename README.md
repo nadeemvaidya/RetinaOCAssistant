@@ -14,7 +14,7 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (199 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (202 checks, including the visit documents: form variables, the referral directory, the short letters) |
 | Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (129 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
@@ -110,8 +110,9 @@ is clicked. Email and fax ask first.
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
 | **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
 
-**Every person a letter names is "Dr."**: the address line and "Dear Dr. …" in a Referrer Letter, and the
-doctors in a Referral Request, whatever their credentials. An office's name is left as it is.
+**Doctors are written as "Dr."**: a referrer with MD, DO, OD or another doctoral degree after the name is
+"Dr. Jane Smith" in the address line and "Dear Dr. Smith:" in the greeting, and the same in a Referral Request.
+Anyone else keeps their own letters with no title ("Sam Lee, NP"). An office's name is left as it is.
 
 **After a Referrer Letter is faxed**, a copy is saved to the chart as "Referrer Letter (faxed)" with a last
 page recording when it was faxed and to whom. Test faxes are not saved.
