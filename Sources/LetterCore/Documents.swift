@@ -469,7 +469,7 @@ public struct DirectoryDoctor: Codable, Identifiable, Equatable, Sendable {
 
     /// The lines printed for this doctor in a letter.
     public var block: [String] {
-        var lines = [contact.name]
+        var lines = [LetterWriter.titled(contact.name)]
         if !contact.specialty.isEmpty { lines.append(contact.specialty) }
         var place = contact.address
         let cityZip = [city, zip].filter { !$0.isEmpty && !nameKey(contact.address).contains(nameKey($0)) }.joined(separator: " ")
@@ -736,7 +736,7 @@ public enum ShortLetters {
     public static func referralFax(patient p: PatientDemographics, primary: DirectoryDoctor, reason: String,
                                    letter: LetterSettings, docs: DocSettings, today: Date) -> PlainLetter {
         var l = start(letter, today: today)
-        var body = ["To: \(primary.contact.name)"]
+        var body = ["To: \(LetterWriter.titled(primary.contact.name))"]
         if !primary.contact.fax.isEmpty { body.append("Fax: \(FaxNumber.pretty(primary.contact.fax))") }
         body += ["", "We are referring the following patient to your office:", ""]
         body.append("Name: \(p.fullName)")

@@ -238,47 +238,64 @@ public enum LetterWriter {
         return parts.joined(separator: "\n\n")
     }
 
-    /// "Dear Dr. Smith:" for a person with a doctoral suffix or title, otherwise "Dear Jane Smith:";
-    /// "To whom it may concern:" for an office or a name the app cannot read as a person.
-    public static func salutation(for recipientName: String) -> String {
+    /// A recipient's name taken apart. nil for an office, or a name that cannot be read as a person's.
+    private static func person(_ recipientName: String) -> (given: [String], last: String, kept: [String])? {
         var name = recipientName.trimmingCharacters(in: .whitespaces)
-        if name.isEmpty { return "To whom it may concern:" }
+        if name.isEmpty { return nil }
         let lower = " " + name.lowercased() + " "
         let places = ["center", "clinic", "group", "associates", "office", "hospital", "medical", "institute",
                       "health", "department", "pharmacy", "llc", "inc", "eye care", "optometry", "ophthalmology"]
-        if places.contains(where: { lower.contains($0) }) { return "To whom it may concern:" }
-
-        var isDoctor = false
+        if places.contains(where: { lower.contains($0) }) { return nil }
         if let r = name.range(of: "^(dr\\.?|doctor)\\s+", options: [.regularExpression, .caseInsensitive]) {
-            isDoctor = true
             name.removeSubrange(r)
         }
         // Credentials after a comma, or as trailing words: "Jane Smith, MD", "Jane Smith OD".
         var core = name
-        var credentials = ""
+        var credentials: [String] = []
         if let comma = name.firstIndex(of: ",") {
             core = String(name[..<comma])
-            credentials = String(name[name.index(after: comma)...])
+            credentials = name[name.index(after: comma)...].split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init)
         }
         var words = core.split(separator: " ").map(String.init)
         let doctoral: Set<String> = ["md", "do", "od", "dpm", "dds", "dmd", "phd", "mbbs", "pharmd", "dc"]
         let other: Set<String> = ["np", "pa", "pac", "rn", "fnp", "aprn", "crnp", "jr", "sr", "ii", "iii", "iv"]
-        let credentialKeys = credentials.split(whereSeparator: { $0 == "," || $0 == " " }).map { nameKey(String($0)) }
-        if credentialKeys.contains(where: { doctoral.contains($0) }) { isDoctor = true }
+        // "Smith, Jane MD": what follows the comma holds the first name, so the name was written last-first.
+        let givenAfterComma = credentials.filter { !doctoral.contains(nameKey($0)) && !other.contains(nameKey($0)) }
+        if !givenAfterComma.isEmpty {
+            words = givenAfterComma + words
+            credentials.removeAll { givenAfterComma.contains($0) }
+        }
+        var trailing: [String] = []
         while let last = words.last, words.count > 1 {
             let k = nameKey(last)
-            if doctoral.contains(k) { isDoctor = true; words.removeLast() }
-            else if other.contains(k) { words.removeLast() }
-            else { break }
+            guard doctoral.contains(k) || other.contains(k) else { break }
+            trailing.insert(words.removeLast(), at: 0)
         }
-        guard let last = words.last, !last.isEmpty else { return "To whom it may concern:" }
-        if isDoctor { return "Dear Dr. \(last):" }
-        return "Dear \(words.joined(separator: " ")):"
+        guard let last = words.last, !last.isEmpty else { return nil }
+        // "Dr." already says what MD, DO or OD would; other letters after the name (NP, Jr) are kept.
+        let kept = (trailing + credentials).filter { !doctoral.contains(nameKey($0)) && !nameKey($0).isEmpty }
+        return (Array(words.dropLast()), last, kept)
+    }
+
+    /// "Dear Dr. Smith:" for every person, whatever their credentials: it is better to be too respectful
+    /// than not enough. "To whom it may concern:" for an office or a name the app cannot read as a person.
+    public static func salutation(for recipientName: String) -> String {
+        guard let p = person(recipientName) else { return "To whom it may concern:" }
+        return "Dear Dr. \(p.last):"
+    }
+
+    /// A person's name as it is written in a letter: "Dr. Jane Smith" (and "Dr. Sam Lee, NP").
+    /// An office's name is left as it is.
+    public static func titled(_ recipientName: String) -> String {
+        let name = recipientName.trimmingCharacters(in: .whitespaces)
+        guard let p = person(name) else { return name }
+        let full = (["Dr."] + p.given + [p.last]).joined(separator: " ")
+        return p.kept.isEmpty ? full : full + ", " + p.kept.joined(separator: ", ")
     }
 
     public static func content(recipientName: String, recipientFax: String, patient: PatientInfo, visitDay: String,
                                body: String, doctorName: String, settings: LetterSettings, today: Date) -> LetterContent {
-        var recipient = [recipientName.trimmingCharacters(in: .whitespaces)].filter { !$0.isEmpty }
+        var recipient = [titled(recipientName)].filter { !$0.isEmpty }
         let fax = FaxNumber.pretty(recipientFax)
         if !fax.isEmpty { recipient.append("Fax \(fax)") }
 
