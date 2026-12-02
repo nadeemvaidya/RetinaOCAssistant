@@ -62,8 +62,8 @@ struct CopayConfig: Codable, Equatable {
     }
 }
 
-/// The reads the copay estimates need. Used from the main actor only. GET only: this part never writes
-/// to DrChrono. It signs in through the app's one token manager.
+/// The reads the copay estimates need, and the one write the payments part makes (`post`). Used from
+/// the main actor only. It signs in through the app's one token manager.
 @MainActor
 final class DrchronoAPI {
     static let base = "https://app.drchrono.com"
@@ -75,7 +75,7 @@ final class DrchronoAPI {
         self.tokens = tokens
     }
 
-    // MARK: Requests (GET only)
+    // MARK: Requests
 
     func get(_ path: String, query: [String: String] = [:]) async throws -> Any? {
         let full = path.hasPrefix("http") ? path : Self.base + path
@@ -120,6 +120,50 @@ final class DrchronoAPI {
             }
             if result.0.isEmpty { return nil }
             return try? JSONSerialization.jsonObject(with: result.0)
+        }
+        throw DCError.unexpected("request failed")
+    }
+
+    /// Thrown when a write was sent and no answer came back: it may or may not have gone through.
+    struct NoAnswer: Error {}
+
+    /// The one write this client makes: creating a record (a patient payment). Sent once. A 401 means
+    /// nothing was written, so the token is refreshed and it is sent again; a dropped connection is
+    /// reported as `NoAnswer` and never repeated here.
+    func post(_ path: String, json body: [String: Any]) async throws -> [String: Any] {
+        guard path.hasPrefix("/api/"), let url = URL(string: Self.base + path) else { throw AppError("Refusing to call \(path)") }
+        let payload = try JSONSerialization.data(withJSONObject: body)
+        var access = try await tokens.access()
+        for attempt in 0..<2 {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60
+            request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = payload
+            let result: (Data, URLResponse)
+            do {
+                result = try await session.data(for: request)
+            } catch {
+                throw NoAnswer()
+            }
+            let http = result.1 as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if status == 401 {
+                if attempt == 0 {
+                    access = try await tokens.refresh(ifStillUsing: access)
+                    continue
+                }
+                throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+            }
+            if status == 429 {
+                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+            }
+            guard (200..<300).contains(status) else {
+                throw DCError.http(status, "POST \(path)", String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
+            }
+            return ((try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any]) ?? [:]
         }
         throw DCError.unexpected("request failed")
     }

@@ -250,4 +250,92 @@ final class CopayCoreTests: XCTestCase {
         XCTAssertTrue(CodeFilter(["99*"]).contains("99214"))
         XCTAssertFalse(CodeFilter(["CASH", "PHONE"]).contains("G2211"), "without the patterns, G codes count")
     }
+
+    // MARK: Square payments
+
+    private func patient(_ id: Int, _ first: String, _ last: String, email: String = "", phone: String = "",
+                         visit: Int? = nil, balances: [AppointmentBalance]? = nil) -> PaymentPatient {
+        PaymentPatient(id: id, first: first, last: last, email: email, phones: phone.isEmpty ? [] : [phone],
+                       visit: visit, balances: balances)
+    }
+
+    func testSquarePaymentIsRead() throws {
+        let json = """
+        {"id": "Kq5abc", "created_at": "2026-12-02T19:05:10.123Z", "status": "COMPLETED", "source_type": "CARD",
+         "amount_money": {"amount": 2500, "currency": "USD"}, "total_money": {"amount": 2500, "currency": "USD"},
+         "customer_id": "CUST1", "buyer_email_address": "Pat@Example.com", "receipt_number": "Kq5a",
+         "card_details": {"card": {"card_brand": "VISA", "last_4": "4417", "cardholder_name": "DOE/JANE"}}}
+        """
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let p = try XCTUnwrap(SquarePayment(object))
+        XCTAssertEqual(p.dollars, "25.00")
+        XCTAssertEqual(p.day(in: TimeZone(identifier: "America/Los_Angeles")!), "2026-12-02")
+        XCTAssertEqual(p.paidWith, "VISA ending 4417")
+        XCTAssertEqual(p.drchronoMethod, "SQRE")
+        let who = PayerIdentity(payment: p, customer: SquareCustomer(id: "CUST1", first: "Jane", last: "Doe", phone: "+1 (714) 555-0100"))
+        XCTAssertEqual(who.names, ["Jane Doe", "DOE/JANE"])
+        XCTAssertEqual(who.emails, ["pat@example.com"])
+        XCTAssertEqual(who.phones, ["7145550100"])
+        XCTAssertEqual(who.searches.count, 2)
+        XCTAssertEqual(who.searches[1].first, "JANE")
+        XCTAssertEqual(SquarePayment(id: "x", createdAt: "2026-12-03T01:30:00Z", cents: 1005).day(in: TimeZone(identifier: "America/Los_Angeles")!),
+                       "2026-12-02", "an evening payment belongs to the local day")
+        XCTAssertEqual(SquarePayment(id: "x", createdAt: "", cents: 1005, sourceType: "CASH").drchronoMethod, "CASH")
+        XCTAssertNil(SquarePayment(["id": "x"]), "no amount")
+    }
+
+    func testPayerNames() {
+        XCTAssertTrue(PaymentMatcher.nameMatches("DOE/JANE Q", first: "Jane", last: "Doe"))
+        XCTAssertTrue(PaymentMatcher.nameMatches("Jane Smith-Doe", first: "jane", last: "Smith Doe"))
+        XCTAssertFalse(PaymentMatcher.nameMatches("John Doe", first: "Jane", last: "Doe"))
+        XCTAssertFalse(PaymentMatcher.nameMatches("Jane", first: "Jane", last: "Doe"))
+        XCTAssertNil(PaymentMatcher.split("VALUED CUSTOMER/"))
+    }
+
+    func testPaymentGoesOnTheDaysVisitWhenTheNameMatches() {
+        let who = PayerIdentity(names: ["Jane Doe"])
+        let found = PaymentMatcher.narrow(who, candidates: [patient(1, "Jane", "Doe", visit: 900), patient(2, "John", "Doe", visit: 901)])
+        XCTAssertEqual(found.patient?.id, 1)
+        XCTAssertEqual(PaymentMatcher.decide(cents: 2500, who: who, patient: found.patient!),
+                       .post(patient: 1, appointment: 900, why: "the name matches a patient seen that day"))
+    }
+
+    func testPaymentWaitsWhenThereIsDoubt() {
+        // No name at all.
+        XCTAssertNil(PaymentMatcher.narrow(PayerIdentity(), candidates: [patient(1, "Jane", "Doe", visit: 900)]).patient)
+        // Two patients with the name, neither told apart.
+        let who = PayerIdentity(names: ["Jane Doe"])
+        XCTAssertNil(PaymentMatcher.narrow(who, candidates: [patient(1, "Jane", "Doe"), patient(2, "Jane", "Doe")]).patient)
+        // Two with the name, one seen that day.
+        XCTAssertEqual(PaymentMatcher.narrow(who, candidates: [patient(1, "Jane", "Doe"), patient(2, "Jane", "Doe", visit: 5)]).patient?.id, 2)
+        // The name matches one patient, but no visit that day and nothing else confirms it.
+        if case .verify(_, let suggested) = PaymentMatcher.decide(cents: 2500, who: who, patient: patient(1, "Jane", "Doe", balances: [])) {
+            XCTAssertEqual(suggested, 1)
+        } else {
+            XCTFail("a name alone, with no visit that day, must wait")
+        }
+    }
+
+    func testPriorBalanceIsPaidOnlyWhenEverythingAgrees() {
+        let who = PayerIdentity(names: ["Jane Doe"], emails: ["jane@example.com"])
+        let one = [AppointmentBalance(appointment: 700, day: "2026-10-01", cents: 4000)]
+        XCTAssertEqual(PaymentMatcher.decide(cents: 4000, who: who, patient: patient(1, "Jane", "Doe", email: "Jane@Example.com", balances: one)),
+                       .post(patient: 1, appointment: 700, why: "the name and contact details match, and it equals the balance from 2026-10-01"))
+        // A different amount, or two visits owing, waits.
+        for (cents, balances) in [(2500, one), (4000, one + [AppointmentBalance(appointment: 701, day: "2026-11-01", cents: 4000)])] {
+            if case .post = PaymentMatcher.decide(cents: cents, who: who, patient: patient(1, "Jane", "Doe", email: "jane@example.com", balances: balances)) {
+                XCTFail("must wait for a person")
+            }
+        }
+        // Balances not looked up: never posted.
+        if case .post = PaymentMatcher.decide(cents: 4000, who: who, patient: patient(1, "Jane", "Doe", email: "jane@example.com")) {
+            XCTFail("must wait for a person")
+        }
+    }
+
+    func testBalancesAreAddedUpPerVisit() {
+        let b = PaymentMatcher.balances(lines: [(700, "2026-10-01", 25), (700, "2026-10-01", 15.5), (701, "2026-11-01T00:00:00", 0),
+                                                (702, "2026-11-15", 10), (702, "2026-11-15", -10)])
+        XCTAssertEqual(b, [AppointmentBalance(appointment: 700, day: "2026-10-01", cents: 4050)])
+    }
 }

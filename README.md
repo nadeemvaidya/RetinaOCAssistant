@@ -156,6 +156,39 @@ Good to know:
   `Sources/LetterCore/Documents.swift` and, if it is not a plain form, a case for it in
   `Documents/DocViews.swift`.
 
+## Square payments
+
+Off until it is turned on in Settings > Payments, on **one Mac only**. The app then reads the payments
+taken in Square every few minutes and enters them in DrChrono's patient payments, each with **Square's
+payment ID as the trace number**, the method "Square" (or Cash), and the date it was taken.
+
+A payment is posted **without asking** in two cases only:
+
+* Square's name for the payer (the customer profile, or the name on the card) is exactly one patient, and
+  that patient has a **visit that day**. The payment goes on that visit.
+* The name is exactly one patient, Square's email or phone is the one on the chart, and exactly one earlier
+  visit has a **patient balance of exactly that amount**. The payment goes on that visit.
+
+Everything else waits in the **Payments** window (a toolbar button with the number waiting): no name from
+Square, a name that fits nobody or several patients, a patient with no visit that day, or a payment of the
+same amount already entered for that patient that day. There a person picks the patient (from that day's
+schedule or by name) and what it pays for: the day's visit, an earlier visit with a balance, or the
+patient's account with no visit. **Not a Patient Payment** sets one aside.
+
+Good to know:
+
+* Only payments taken **after** it was turned on are looked at.
+* Each Square payment is entered once. Before posting, the app looks in DrChrono for a payment already
+  carrying that Square ID.
+* If DrChrono does not answer when a payment is posted, it is marked as unknown and never retried by
+  itself. Posting it again is safe, because of the check above.
+* DrChrono's API cannot delete or change a payment. A wrong one is corrected in DrChrono.
+* Refunds made in Square are not brought in.
+* The Square access token is kept in the Mac's Keychain and only ever sent to Square. It needs to read
+  payments and customers; the app never writes to Square.
+* The DrChrono API application needs the `billing:patient-payment` scope, and the signed-in user the
+  "Access Patients Payments" permission.
+
 ## Chart filing
 
 Everything ChartFiler did is here: the reading, matching and filing code is ChartFiler's own, unchanged.

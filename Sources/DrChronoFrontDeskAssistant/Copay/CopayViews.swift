@@ -41,6 +41,7 @@ struct ContentView: View {
     @EnvironmentObject var letters: LettersModel
     @EnvironmentObject var docs: DocumentsModel
     @EnvironmentObject var filer: FilerModel
+    @EnvironmentObject var payments: PaymentsModel
     @Environment(\.openWindow) private var openWindow
     @State private var expanded: Set<Int> = []
     @State private var confirmClear = false
@@ -168,6 +169,15 @@ struct ContentView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .help("PDFs from the watched folder: " + filer.status)
+            }
+            if payments.config.enabled {
+                Button {
+                    openWindow(id: "payments")
+                } label: {
+                    Label(payments.toVerify.isEmpty ? "Payments" : "Payments (\(payments.toVerify.count))", systemImage: "creditcard")
+                }
+                .labelStyle(.titleAndIcon)
+                .help(payments.toVerify.isEmpty ? "Square payments posted to DrChrono" : "Square payments waiting for someone to confirm whose they are")
             }
             Button {
                 openWindow(id: "settings")

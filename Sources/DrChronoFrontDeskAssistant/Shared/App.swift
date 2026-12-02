@@ -56,6 +56,7 @@ struct FrontDeskAssistantApp: App {
     @StateObject private var letters: LettersModel
     @StateObject private var filer: FilerModel
     @StateObject private var docs: DocumentsModel
+    @StateObject private var payments: PaymentsModel
 
     @MainActor
     init() {
@@ -70,6 +71,7 @@ struct FrontDeskAssistantApp: App {
         _letters = StateObject(wrappedValue: letters)
         _docs = StateObject(wrappedValue: DocumentsModel(session: session, letters: letters))
         _filer = StateObject(wrappedValue: FilerModel(session: session))
+        _payments = StateObject(wrappedValue: PaymentsModel(session: session))
     }
 
     var body: some Scene {
@@ -82,6 +84,7 @@ struct FrontDeskAssistantApp: App {
                 .environmentObject(letters)
                 .environmentObject(docs)
                 .environmentObject(filer)
+                .environmentObject(payments)
                 .frame(minWidth: 1080, minHeight: 560)
                 .onAppear { NSApplication.shared.activate(ignoringOtherApps: true) }
         }
@@ -99,6 +102,13 @@ struct FrontDeskAssistantApp: App {
                 .environmentObject(filer)
         }
 
+        // Square payments waiting for a person, and what has been posted.
+        Window("Square Payments", id: "payments") {
+            PaymentsWindow()
+                .environmentObject(session)
+                .environmentObject(payments)
+        }
+
         Window("Settings", id: "settings") {
             SettingsView()
                 .environmentObject(session)
@@ -106,6 +116,7 @@ struct FrontDeskAssistantApp: App {
                 .environmentObject(letters)
                 .environmentObject(docs)
                 .environmentObject(filer)
+                .environmentObject(payments)
         }
 
         MenuBarExtra("RetinaOC Assistant", systemImage: "doc.text.magnifyingglass") {

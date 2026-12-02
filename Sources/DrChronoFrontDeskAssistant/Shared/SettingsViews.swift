@@ -11,6 +11,7 @@ struct SettingsView: View {
             CopaySettingsTab().tabItem { Text("Copay") }
             LettersSettingsTab().tabItem { Text("Letters") }
             DocumentsSettingsTab().tabItem { Text("Documents") }
+            PaymentsSettingsTab().tabItem { Text("Payments") }
             FilerSettingsTab().tabItem { Text("Chart Filer") }
         }
         .padding(12)
