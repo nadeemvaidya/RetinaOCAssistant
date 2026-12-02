@@ -277,10 +277,11 @@ final class DocumentsModel: ObservableObject {
 
     private func say(_ text: String, failed: Bool = false) { notes.append(OutputNote(text: text, failed: failed)) }
 
-    /// The PDF as it stands, with anything typed into its boxes on screen.
+    /// The PDF as it stands, with anything typed into its boxes on screen made part of the pages, so
+    /// that what is printed, saved, sent and filed is one plain PDF that any program can open.
     private func current(_ j: OutputJob) -> Data {
         if let edited = livePDF?(), edited.count > 200 { return edited }
-        return j.pdf
+        return DocPDF.finished(j.pdf)
     }
 
     /// Once a document has gone out (printed, emailed or faxed), a copy goes in the chart, for the kinds

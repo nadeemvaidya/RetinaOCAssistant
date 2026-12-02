@@ -37,7 +37,7 @@ struct EditablePDF: NSViewRepresentable {
         register { [weak view] in
             // Leaving the box being typed in puts its text into the document.
             view?.window?.makeFirstResponder(nil)
-            return view?.document?.dataRepresentation()
+            return view?.document.flatMap { DocPDF.finished(document: $0) }
         }
     }
 }
@@ -83,18 +83,56 @@ enum DocPDF {
         return doc.dataRepresentation()
     }
 
-    /// Several PDFs one after another. Empty data when none could be opened.
-    static func join(_ pdfs: [Data]) -> Data {
-        let out = PDFDocument()
-        for data in pdfs {
-            guard let doc = PDFDocument(data: data) else { continue }
+    /// Draws every page of the given PDFs, in order, into one new PDF written by the system's own PDF
+    /// writer. What was typed into a form's boxes becomes part of the page, as when a form is printed to
+    /// PDF. The result is a plain PDF with no form in it, which every other program reads without trouble:
+    /// a filled form saved as it stands is refused by DrChrono as malformed.
+    /// Empty data when nothing could be drawn.
+    private static func redraw(_ pdfs: [Data]) -> Data {
+        redraw(documents: pdfs.compactMap { PDFDocument(data: $0) })
+    }
+
+    private static func redraw(documents: [PDFDocument]) -> Data {
+        let out = NSMutableData()
+        guard let consumer = CGDataConsumer(data: out as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: nil, nil) else { return Data() }
+        var pages = 0
+        for doc in documents {
             for i in 0..<doc.pageCount {
-                if let page = doc.page(at: i), let copy = page.copy() as? PDFPage {
-                    out.insert(copy, at: out.pageCount)
-                }
+                guard let page = doc.page(at: i) else { continue }
+                let bounds = page.bounds(for: .mediaBox)
+                let sideways = page.rotation % 180 != 0
+                var box = CGRect(x: 0, y: 0, width: sideways ? bounds.height : bounds.width,
+                                 height: sideways ? bounds.width : bounds.height)
+                guard box.width > 0, box.height > 0 else { continue }
+                ctx.beginPage(mediaBox: &box)
+                ctx.saveGState()
+                page.draw(with: .mediaBox, to: ctx)
+                ctx.restoreGState()
+                ctx.endPage()
+                pages += 1
             }
         }
-        return out.pageCount == 0 ? Data() : (out.dataRepresentation() ?? Data())
+        ctx.closePDF()
+        return pages == 0 ? Data() : out as Data
+    }
+
+    /// A PDF ready to leave the app (printed, saved, emailed, faxed or filed in a chart): the same pages,
+    /// with anything typed into a form made part of them. The PDF itself when it cannot be redrawn.
+    static func finished(_ pdf: Data) -> Data {
+        let drawn = redraw([pdf])
+        return drawn.count > 200 ? drawn : pdf
+    }
+
+    /// The same, straight from a PDF that is open on screen, so nothing typed into it is lost on the way.
+    static func finished(document: PDFDocument) -> Data? {
+        let drawn = redraw(documents: [document])
+        return drawn.count > 200 ? drawn : document.dataRepresentation()
+    }
+
+    /// Several PDFs one after another, in the same plain form. Empty data when none could be opened.
+    static func join(_ pdfs: [Data]) -> Data {
+        redraw(pdfs)
     }
 
     // MARK: Short letters

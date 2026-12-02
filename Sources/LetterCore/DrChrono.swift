@@ -108,8 +108,13 @@ public final class DrChrono: @unchecked Sendable {
         let u = try makeURL("/api/documents", [])
         let label = "POST \(u.path)"
         let boundary = "FDA-\(UUID().uuidString)"
-        var fields = [("patient", String(patient)), ("date", date), ("description", description)]
-        if let d = doctor { fields.append(("doctor", String(d))) }
+        // DrChrono refuses a document with no doctor. It is filed under the patient's own doctor, as the
+        // chart filing part does; the doctor passed in is used only when the patient has none on record.
+        let owner = J.int((try? await object("/api/patients/\(patient)", query: []))?["doctor"]) ?? doctor
+        guard let doctorID = owner else {
+            throw DCError.unexpected("the patient has no doctor on record and none is set in Settings > Sign-In, so DrChrono would refuse the document")
+        }
+        let fields = [("patient", String(patient)), ("date", date), ("description", description), ("doctor", String(doctorID))]
         var body = Data()
         for (k, v) in fields {
             let plain = v.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")

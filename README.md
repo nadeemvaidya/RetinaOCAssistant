@@ -93,6 +93,9 @@ is clicked. Email and fax ask first.
 
 * **The form can be edited on screen.** Click a box in a fillable PDF to type in it or correct what was
   filled in. What is on screen is what is printed, sent and saved.
+* **What leaves the app is a plain PDF.** Whatever was typed into a form's boxes is made part of the page, as
+  when a form is printed to PDF, so DrChrono, Nextiva and any PDF reader open it without trouble. The copy
+  that leaves can no longer be filled in; the form on screen still can.
 * **Printing, emailing or faxing also saves a copy to the chart**, once, for every kind that has Save to
   Chart (all but the Surgical Packet and Handouts). Save to Chart is still there for filing without sending.
 * **A form with a place to go has a button for it.** Settings > Documents gives each form a place it is sent
