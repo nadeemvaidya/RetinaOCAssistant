@@ -696,6 +696,25 @@ public enum ShortLetters {
         return l
     }
 
+    /// The page added behind a faxed letter's copy in the chart: when it was faxed, and to whom.
+    public static func faxRecord(recipients: [(name: String, fax: String)], at: Date,
+                                 timeZone: TimeZone = .current) -> PlainLetter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "MMMM d, yyyy 'at' h:mm a"
+        var l = PlainLetter()
+        l.date = "Fax record"
+        l.signOff = ""
+        l.body = ["The letter before this page was faxed on \(f.string(from: at)) to:", ""]
+        l.body += recipients.map { "\u{2022} \($0.name.isEmpty ? "Recipient" : $0.name), fax \(FaxNumber.pretty($0.fax))" }
+        l.body += ["", "Sent through Nextiva from RetinaOC Assistant. Nextiva reports by email whether each fax went through."]
+        if recipients.count > 1 {
+            l.body += ["", "Each recipient's copy carried that recipient's own name and address; the copy kept here is the first one's."]
+        }
+        return l
+    }
+
     /// The letter handed to the patient: who they are referred to, and two others they may see.
     public static func referralForPatient(patient: PatientDemographics, primary: DirectoryDoctor,
                                           alternates: [DirectoryDoctor], letter: LetterSettings,

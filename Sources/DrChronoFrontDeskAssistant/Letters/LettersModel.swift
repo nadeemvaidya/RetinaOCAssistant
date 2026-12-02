@@ -391,6 +391,9 @@ final class LettersModel: ObservableObject {
         }
 
         var problems = 0
+        // What really went out in this run (never test faxes): kept for the copy saved to the chart.
+        var faxed: [(name: String, fax: String)] = []
+        var firstCopy: Data?
         let subject = cfg.faxSubject.trimmingCharacters(in: .whitespaces)
         for c in chosen {
             let name = c.contact.name.isEmpty ? "this recipient" : c.contact.name
@@ -430,6 +433,10 @@ final class LettersModel: ObservableObject {
                 draft?.results[c.id] = cfg.testMode
                     ? "TEST MODE: the letter for \(name) went to the test fax number instead"
                     : "Handed to Nextiva for faxing"
+                if !cfg.testMode {
+                    faxed.append((c.contact.name, c.contact.fax))
+                    if firstCopy == nil { firstCopy = pdf }
+                }
             } catch let e as MailError {
                 if case .unknownOutcome = e { log.recordUnknown(appointment: d.visit.id, fax: c.contact.fax) }
                 draft?.results[c.id] = "Not faxed: " + e.description
@@ -440,12 +447,28 @@ final class LettersModel: ObservableObject {
             }
         }
 
+        // The faxed letter goes in the chart, with a page saying when and to whom it was sent.
+        var chartLine = ""
+        if let copy = firstCopy, !faxed.isEmpty {
+            let record = DocPDF.letter(ShortLetters.faxRecord(recipients: faxed, at: Date()), letterhead: nil, signature: nil)
+            let whole = DocPDF.join([copy, record])
+            do {
+                _ = try await api.uploadDocument(patient: d.patient.id, doctor: Int(cfg.doctorID), date: Days.iso(Date()),
+                                                 description: "Referrer Letter (faxed)", filename: "ReferrerLetter.pdf",
+                                                 pdf: whole.count > 200 ? whole : copy)
+                chartLine = " A copy was saved to the chart with a record of when and to whom it was faxed."
+            } catch {
+                chartLine = " THE COPY WAS NOT SAVED TO THE CHART: " + describe(error)
+                    + " Use \"Print, Save, Email…\" and Save to Chart to file it by hand."
+            }
+        }
+
         if problems > 0 {
-            stop("\(problems) of \(chosen.count) could not be faxed. See each recipient.")
+            stop("\(problems) of \(chosen.count) could not be faxed. See each recipient." + chartLine)
         } else if simulate {
             draft?.message = "Test mode: nothing was sent. Enter a test fax number in Settings to send real test faxes."
         } else {
-            draft?.message = "Sent means the email was handed to Gmail. Nextiva emails \(cfg.faxFrom) when each fax goes through or fails."
+            draft?.message = "Sent means the email was handed to Gmail. Nextiva emails \(cfg.faxFrom) when each fax goes through or fails." + chartLine
         }
     }
 

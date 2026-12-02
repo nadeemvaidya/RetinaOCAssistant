@@ -14,7 +14,7 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (186 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (189 checks, including the visit documents: form variables, the referral directory, the short letters) |
 | Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (129 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
@@ -109,6 +109,9 @@ is clicked. Email and fax ask first.
 | **Surgical Packet** | The picked surgery center's packet with the patient's details filled in | No Save to Chart. |
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
 | **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
+
+**After a Referrer Letter is faxed**, a copy is saved to the chart as "Referrer Letter (faxed)" with a last
+page recording when it was faxed and to whom. Test faxes are not saved.
 
 **The Referrer Letter** is kept to one page where it can be: the type shrinks a step at a time until it
 fits. Diagnoses are listed by name, without ICD-10 codes, two to a row. The list is tidied as in the coding

@@ -148,6 +148,16 @@ func documentChecks() {
     let oldRules = try? JSONDecoder().decode(FieldRules.self, from: Data(#"{"include": [5], "exclude": [], "keywords": ["plan"]}"#.utf8))
     expect(oldRules?.include == [5] && oldRules?.order == [], "field choices saved before ordering existed still load")
 
+    // The record page behind a faxed letter in the chart
+    let sentAt = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: TimeZone(identifier: "America/Los_Angeles"),
+                                year: 2026, month: 12, day: 1, hour: 16, minute: 21).date ?? Date()
+    let record = ShortLetters.faxRecord(recipients: [(name: "Jane Smith MD", fax: "7145550002"), (name: "", fax: "949-555-0003")],
+                                        at: sentAt, timeZone: TimeZone(identifier: "America/Los_Angeles") ?? .current)
+    let recordText = record.body.joined(separator: "\n")
+    expect(recordText.contains("faxed on December 1, 2026 at 4:21 PM to:"), "fax record: when")
+    expect(recordText.contains("\u{2022} Jane Smith MD, fax (714) 555-0002") && recordText.contains("\u{2022} Recipient, fax (949) 555-0003"), "fax record: to whom")
+    expect(record.signer.isEmpty && record.signOff.isEmpty, "fax record: not signed")
+
     // Email
     same(Outbound.emailAddress(" pat@example.com "), "pat@example.com", "email accepted")
     expect(Outbound.emailAddress("pat@example") == nil && Outbound.emailAddress("a b@example.com") == nil, "bad emails refused")
