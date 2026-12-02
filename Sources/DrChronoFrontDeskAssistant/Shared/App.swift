@@ -5,24 +5,24 @@ import UserNotifications
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     /// The main window's title, as given to its `Window` scene.
     static let mainWindowTitle = "RetinaOC Assistant"
+    /// Opens the main window, or brings it forward. Set by the app when it starts.
+    static var showMain: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Closing the main window quits the app. The other windows (Settings, Chart Filer, Payments)
-        // close without quitting.
-        _ = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
-            let closing = note.object as AnyObject?
-            Task { @MainActor in
-                guard let window = closing as? NSWindow, window.title == AppDelegate.mainWindowTitle else { return }
-                NSApp.terminate(nil)
-            }
-        }
         guard Notifier.available else { return }
         UNUserNotificationCenter.current().delegate = self
         Notifier.askPermission()
     }
 
-    /// Only the main window ends the app (above): closing a last smaller window does not.
+    /// Closing the windows does not stop the folder watching; the app keeps running, in the Dock and the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Clicking the app in the Dock opens the main window again when it has been closed.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let mainIsOpen = sender.windows.contains { $0.title == AppDelegate.mainWindowTitle && ($0.isVisible || $0.isMiniaturized) }
+        if !mainIsOpen { AppDelegate.showMain?() }
+        return true
+    }
 
     /// Show the notification even when this app is the one in front.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
-/// The menu bar item: a quick way to the app's windows while it is running.
+/// The menu bar item: the app keeps running here when its windows are closed, and this reopens them.
 struct MenuContent: View {
     @EnvironmentObject var session: Session
     @EnvironmentObject var filer: FilerModel
@@ -78,6 +78,7 @@ struct FrontDeskAssistantApp: App {
         Migration.runOnce()
         let session = Session()
         _session = StateObject(wrappedValue: session)
+        AppDelegate.showMain = { session.open("main") }
         _copay = StateObject(wrappedValue: CopayStore(session: session))
         let letters = LettersModel(session: session)
         _letters = StateObject(wrappedValue: letters)
@@ -101,9 +102,18 @@ struct FrontDeskAssistantApp: App {
                 .onAppear { NSApplication.shared.activate(ignoringOtherApps: true) }
         }
         .commands {
+            // In the app's own menu, under About.
             CommandGroup(replacing: .appSettings) {
+                Button("Show Schedule Window") { session.open("main") }
+                    .keyboardShortcut("0", modifiers: .command)
                 Button("Settings…") { session.open("settings") }
                     .keyboardShortcut(",", modifiers: .command)
+            }
+            // And at the top of the Window menu.
+            CommandGroup(before: .windowList) {
+                Button("Schedule (Main Window)") { session.open("main") }
+                Button("Chart Filer") { session.open("filer") }
+                Button("Square Payments") { session.open("payments") }
             }
         }
 

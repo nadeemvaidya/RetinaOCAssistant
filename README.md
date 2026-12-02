@@ -198,8 +198,9 @@ Everything ChartFiler did is here: the reading, matching and filing code is Char
 Only its sign-in and its settings screen moved (to the Settings window).
 
 * Choose the watched folder in Settings > Chart Filer. Watching starts by itself whenever the app is open
-  and signed in. **Closing the main window quits the app**, so the folders are watched (and Square is
-  checked) only while the app is open. Settings, Chart Filer and Payments close without quitting.
+  and signed in. Closing the windows leaves the app running (in the Dock and the menu bar), still watching.
+  To get the main window back: click the app in the Dock, or choose Show Schedule Window (Command-0) in
+  the app's own menu, or Schedule in the Window menu.
 * When a PDF is saved into the watched folder or the fax folder, the **Chart Filer** window opens:
   Activity, Not Filed, Prior Auths and Insurance Cards, as in ChartFiler. A **Chart Filer** button also
   appears in the main window's toolbar while something is waiting for a person. The window is always
