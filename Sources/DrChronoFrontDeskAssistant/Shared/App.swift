@@ -3,13 +3,25 @@ import SwiftUI
 import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// The main window's title, as given to its `Window` scene.
+    static let mainWindowTitle = "RetinaOC Assistant"
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Closing the main window quits the app. The other windows (Settings, Chart Filer, Payments)
+        // close without quitting.
+        _ = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            let closing = note.object as AnyObject?
+            Task { @MainActor in
+                guard let window = closing as? NSWindow, window.title == AppDelegate.mainWindowTitle else { return }
+                NSApp.terminate(nil)
+            }
+        }
         guard Notifier.available else { return }
         UNUserNotificationCenter.current().delegate = self
         Notifier.askPermission()
     }
 
-    /// Closing the windows does not stop the folder watching; the app stays in the menu bar.
+    /// Only the main window ends the app (above): closing a last smaller window does not.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Show the notification even when this app is the one in front.
@@ -26,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
-/// The menu bar item: the app keeps watching the folder from here when its windows are closed.
+/// The menu bar item: a quick way to the app's windows while it is running.
 struct MenuContent: View {
     @EnvironmentObject var session: Session
     @EnvironmentObject var filer: FilerModel
@@ -77,7 +89,7 @@ struct FrontDeskAssistantApp: App {
     var body: some Scene {
         // The main view: the day's schedule with the estimates. Opening a visit shows its codes and the
         // buttons for its documents.
-        Window("RetinaOC Assistant", id: "main") {
+        Window(AppDelegate.mainWindowTitle, id: "main") {
             ContentView()
                 .environmentObject(session)
                 .environmentObject(copay)
