@@ -214,7 +214,7 @@ struct DocumentsSettingsTab: View {
                 HStack { Text("Email text"); TextField("Text", text: $docs.settings.emailBody) }
                 note("Keep patient details out of the subject and the text.")
                 Divider()
-                Text("Names of the vision, eye pressure and next-visit entries in DrChrono (Vital Flowsheet or note)")
+                Text("Names of the vision, eye pressure, next-visit and surgery entries in DrChrono (Vital Flowsheet or note)")
                 ForEach(FormVariables.named, id: \.self) { key in
                     HStack { Text(key).frame(width: 90, alignment: .leading); TextField(key, text: visionField(key)) }
                 }

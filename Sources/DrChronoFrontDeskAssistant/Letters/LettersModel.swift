@@ -240,6 +240,7 @@ final class LettersModel: ObservableObject {
         var failures: [String] = []
         func add(_ more: [String: String]) { for (k, v) in more where found[k] == nil { found[k] = v } }
         var complete: Bool { FormVariables.measured.allSatisfy { found[$0] != nil } }
+        var everything: Bool { FormVariables.named.allSatisfy { found[$0] != nil } }
         var notePDF: URL?
         do {
             let sheet = try await api.flowsheet(appointment: appointment)
@@ -249,7 +250,7 @@ final class LettersModel: ObservableObject {
                 failures.append("The Vital Flowsheet could not be read: sign out and sign in again in Settings > Sign-In so DrChrono grants the settings permission.")
             }
         } catch { failures.append(describe(error)) }
-        if !complete {
+        if !everything {
             do {
                 let values = try await api.noteValues(appointment: appointment)
                 let filled = values.filter { !$0.value.isEmpty }

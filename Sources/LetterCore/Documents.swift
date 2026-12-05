@@ -216,7 +216,10 @@ public enum FormVariables {
     /// procedure pencilled in for each eye. Free text, so found only by name, never read out of a sentence.
     public static let followUp = ["nextVisit", "nextDil", "nextProcOD", "nextProcOS"]
     /// Every value looked up by name in the Vital Flowsheet or the note.
-    public static let named = measured + followUp
+    /// The surgery planned for each eye, as written under "Surgery OD" and "Surgery OS" in the note's plan.
+    /// These hold the whole entry (risks and all); forms get the tidied `procedure` variables instead.
+    public static let surgery = ["surgeryOD", "surgeryOS"]
+    public static let named = measured + followUp + surgery
 
     public static let all: [FormVariable] = [
         FormVariable(key: "patient.fullName", label: "Patient: first and last name"),
@@ -253,6 +256,9 @@ public enum FormVariables {
         FormVariable(key: "pinholeOS", label: "Pinhole, left eye (pinholeOS)"),
         FormVariable(key: "iopOD", label: "Eye pressure, right eye (iopOD)"),
         FormVariable(key: "iopOS", label: "Eye pressure, left eye (iopOS)"),
+        FormVariable(key: "procedure", label: "Surgery planned, both eyes (from Surgery OD / OS)"),
+        FormVariable(key: "procedureOD", label: "Surgery planned, right eye (from Surgery OD)"),
+        FormVariable(key: "procedureOS", label: "Surgery planned, left eye (from Surgery OS)"),
         FormVariable(key: "nextVisit", label: "Next appointment (nextVisit)"),
         FormVariable(key: "nextDil", label: "Eyes dilated next time (nextDil)"),
         FormVariable(key: "nextProcOD", label: "Next procedure, right eye (nextProcOD)"),
@@ -283,7 +289,13 @@ public enum FormVariables {
             "choice.name": choice?.name ?? "", "choice.fax": choice.map { FaxNumber.pretty($0.fax) } ?? "",
             "choice.phone": choice?.phone ?? "",
         ]
-        for key in vision.keys where FormVariables.named.contains(key) { v[key] = vision[key] }
+        for key in vision.keys where FormVariables.named.contains(key) && !FormVariables.surgery.contains(key) { v[key] = vision[key] }
+        // A consent form names the operation only: no risks and benefits, and nothing that is merely being considered.
+        let right = SurgeryPlan.procedure(vision["surgeryOD"] ?? "", eye: "right eye") ?? ""
+        let left = SurgeryPlan.procedure(vision["surgeryOS"] ?? "", eye: "left eye") ?? ""
+        v["procedureOD"] = right
+        v["procedureOS"] = left
+        v["procedure"] = [right, left].filter { !$0.isEmpty }.joined(separator: "; ")
         return v
     }
 
@@ -296,6 +308,9 @@ public enum FormVariables {
         let left = k.contains("left") || k.hasSuffix("os") || k.hasPrefix("os")
         if has("pinhole") {
             return right ? "pinholeOD" : left ? "pinholeOS" : nil
+        }
+        if has("procedure", "consent", "operation") && !has("date", "time", "phone", "sign", "witness", "name") {
+            return right ? "procedureOD" : left ? "procedureOS" : "procedure"
         }
         if k.hasPrefix("iop") || has("pressure", "tonometry") {
             return right ? "iopOD" : left ? "iopOS" : nil
@@ -1018,5 +1033,81 @@ extension DrChrono {
         let from = Days.date(day).map { Days.iso($0.addingTimeInterval(-86_400)) } ?? day
         return try await getAll("/api/documents", query: [("patient", String(patient)), ("since", from), ("page_size", "100")])
             .compactMap { ChartDocument($0) }
+    }
+}
+
+// MARK: - The operation named on a surgery center's forms
+
+/// Turns a "Surgery OD" or "Surgery OS" entry of the note's plan into what a consent form should read.
+public enum SurgeryPlan {
+    /// Wording that means nothing is booked: the whole entry is ignored.
+    static let notPlanned = ["to consider", "recommend observation", "recommends observation", "recommended observation"]
+    /// Where the talk of risks and benefits starts; everything from there on is left out.
+    static let talk = ["risk", "benefit", "alternativ", "r/b/a", "rba", "discuss", "consent", "complication",
+                       "including but not limited", "understand", "explain", "informed", "agree", "wishes to",
+                       "would like to", "question", "counsel", "aware", "verbaliz", "elects", "elected"]
+
+    private static func squeeze(_ s: String) -> String {
+        s.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }).joined(separator: " ")
+    }
+
+    /// "Recommend PPV, membrane peel, gas OD. Risks and benefits discussed including ..." with eye "right eye"
+    /// -> "PPV, membrane peel, gas right eye". nil when the entry is empty, only being considered, or to
+    /// be observed, or when nothing is left once the talk of risks is taken away.
+    public static func procedure(_ entry: String, eye: String) -> String? {
+        let text = entry.replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let lower = text.lowercased()
+        if notPlanned.contains(where: { lower.contains($0) }) { return nil }
+
+        // Cut where the risks and benefits start. "rba" and the like must stand as words of their own.
+        var cut = lower.endIndex
+        for marker in talk {
+            var from = lower.startIndex
+            while let r = lower.range(of: marker, range: from..<lower.endIndex) {
+                let startsWord = r.lowerBound == lower.startIndex || !lower[lower.index(before: r.lowerBound)].isLetter
+                if startsWord {
+                    if r.lowerBound < cut { cut = r.lowerBound }
+                    break
+                }
+                from = r.upperBound
+            }
+        }
+        var kept = String(text[..<String.Index(cut, within: text)!])
+        if cut != lower.endIndex {
+            // Drop the start of the sentence the talk began in ("... gas. I discussed the" -> "... gas.").
+            if let end = kept.lastIndex(where: { $0 == "." || $0 == "\n" || $0 == ";" }) {
+                let tail = kept[kept.index(after: end)...]
+                if tail.trimmingCharacters(in: .whitespaces).isEmpty || tail.first == " " || kept[end] != "." {
+                    kept = String(kept[..<end])
+                }
+            }
+        }
+
+        // One line per procedure becomes one list; opening words and a repeated eye are taken off.
+        let opening = "^(i |we )?(would |will |do )?(recommend(ed|s|ing)?|plan(ned|ning)?( for| to)?|schedul(e|ed|ing)( for)?|proceed(ing)? with|book(ed)?( for)?|surgery|procedure)\\b[\\s:\\-]*"
+        let eyeWords = "[\\s,\\-]*\\(?(in |of |to |on |for )?(the )?(right eye|left eye|both eyes|od|os|ou)\\)?$"
+        var pieces: [String] = []
+        for line in kept.components(separatedBy: "\n") {
+            var piece = squeeze(line).trimmingCharacters(in: CharacterSet(charactersIn: " .,;:-\u{2022}*"))
+            var changed = true
+            while changed {
+                changed = false
+                for pattern in [opening, eyeWords] {
+                    if let r = piece.range(of: pattern, options: [.regularExpression, .caseInsensitive]), !r.isEmpty {
+                        piece.removeSubrange(r)
+                        piece = piece.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:-"))
+                        changed = true
+                    }
+                }
+            }
+            // Words left hanging where the sentence was cut.
+            while let r = piece.range(of: "[\\s,]+(and|with|after|the|a|of|i|we|patient|pt)$", options: [.regularExpression, .caseInsensitive]) {
+                piece.removeSubrange(r)
+            }
+            if piece.contains(where: { $0.isLetter }) { pieces.append(piece) }
+        }
+        guard !pieces.isEmpty else { return nil }
+        return pieces.joined(separator: ", ") + " " + eye
     }
 }

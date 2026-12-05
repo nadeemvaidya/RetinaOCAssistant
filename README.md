@@ -421,3 +421,12 @@ summary ends with "Your next appointment will be …. You will be dilated in …
 scheduled for … right eye, … left eye." The letter says "The patient's next appointment will be …. The
 patient is tentatively scheduled for …" after the plan, with nothing about dilation. A blank entry is left
 out, and so is a sentence with nothing to say. These four are found by name only.
+
+## The operation on a surgery center's forms
+
+A form field matched to "Surgery planned" (both eyes, right eye or left eye) is filled from the "Surgery OD"
+and "Surgery OS" entries of the visit's plan. Only the operation is printed, followed by "right eye" or "left
+eye": everything from the first mention of risks, benefits, alternatives or consent onward is left out. An
+entry that says "to consider" or "would recommend observation" is ignored. Fields named Procedure, Consent or
+Operation are matched by themselves when a form is added; for a form added earlier, choose the variable under
+Fields in Settings > Documents. The box can still be typed in before the form goes out.

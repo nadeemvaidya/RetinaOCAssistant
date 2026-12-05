@@ -126,6 +126,38 @@ func documentChecks() {
          ["nextVisit": "4 weeks", "nextProcOD": "Eylea"], "next-visit entries found by name")
     same(FormVariables.vision(text: "nextVisit: 20/40 OD"), [:], "next-visit entries are never read out of a sentence")
 
+    same(SurgeryPlan.procedure("Recommend PPV, membrane peel, gas OD. Risks, benefits and alternatives were discussed including infection, bleeding and retinal detachment. Patient wishes to proceed.", eye: "right eye"),
+         "PPV, membrane peel, gas right eye", "the operation without the risks, eye written out once")
+    same(SurgeryPlan.procedure("Pars plana vitrectomy with membrane peel\nRisks include infection, bleeding, loss of vision", eye: "left eye"),
+         "Pars plana vitrectomy with membrane peel left eye", "risks on a line of their own")
+    same(SurgeryPlan.procedure("PPV/EL/C3F8 - R/B/A discussed", eye: "left eye"), "PPV/EL/C3F8 left eye", "R/B/A in the same sentence")
+    same(SurgeryPlan.procedure("Schedule for scleral buckle and cryotherapy in the right eye.", eye: "right eye"),
+         "scleral buckle and cryotherapy right eye", "nothing about risks: the whole entry")
+    same(SurgeryPlan.procedure("Vitrectomy\nEndolaser\nSilicone oil\nI discussed the risks of surgery at length.", eye: "right eye"),
+         "Vitrectomy, Endolaser, Silicone oil right eye", "one procedure to a line")
+    same(SurgeryPlan.procedure("To consider vitrectomy if the hemorrhage does not clear", eye: "right eye"), nil, "to consider: ignored")
+    same(SurgeryPlan.procedure("Would recommend observation for now. Risks of surgery discussed.", eye: "left eye"), nil, "observation: ignored")
+    same(SurgeryPlan.procedure("Risks and benefits were discussed.", eye: "left eye"), nil, "only risks: nothing to print")
+    same(SurgeryPlan.procedure("  ", eye: "left eye"), nil, "an empty entry")
+    same(SurgeryPlan.procedure("Trabeculectomy", eye: "left eye"), "Trabeculectomy left eye", "a word containing rba is not cut")
+    do {
+        let v = FormVariables.values(patient: p, visitDay: "2026-11-27", today: Date(), doctorName: "", practiceName: "",
+                                     practiceLines: [], vision: ["surgeryOD": "Recommend PPV. Risks discussed.",
+                                                                 "surgeryOS": "To consider PPV", "visionOD": "20/40"])
+        same(v["procedureOD"], "PPV right eye", "the right eye's surgery on the form")
+        same(v["procedureOS"], "", "an eye only being considered is left empty")
+        same(v["procedure"], "PPV right eye", "the one box for both eyes")
+        expect(v["surgeryOD"] == nil && v["visionOD"] == "20/40", "the whole entry, risks and all, is never put on a form")
+        let both = FormVariables.values(patient: p, visitDay: "2026-11-27", today: Date(), doctorName: "", practiceName: "",
+                                        practiceLines: [], vision: ["surgeryOD": "PPV", "surgeryOS": "Phaco/IOL"])
+        same(both["procedure"], "PPV right eye; Phaco/IOL left eye", "both eyes in one box")
+    }
+    same(FormVariables.vision(note: [(name: "Surgery OD", value: "PPV"), (name: "Surgery OS", value: "none")], names: [:]),
+         ["surgeryOD": "PPV", "surgeryOS": "none"], "the surgery entries found by name")
+    same(FormVariables.guess(field: "Procedure"), "procedure", "guess the procedure box")
+    same(FormVariables.guess(field: "Consent to read"), "procedure", "guess the consent box")
+    expect(FormVariables.guess(field: "Procedure Date") != "procedure", "a procedure date is not the procedure")
+
     same(ChartImages.terms(" OCT Mac, OCT RNFL ;; "), ["OCT Mac", "OCT RNFL"], "image names split")
     let wanted = ChartImages.terms("OCT Mac, OCT RNFL")
     expect(ChartImages.matches("OCT Macula OU", terms: wanted), "OCT Macula matches OCT Mac")

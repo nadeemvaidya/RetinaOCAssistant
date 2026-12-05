@@ -201,6 +201,13 @@ final class DocumentsModel: ObservableObject {
             var problem = ""
             var summary = ""
             var scans: [ChartScan] = []
+            if wanted.type.id == "surgical-packet" {
+                found = await letters.measurements(appointment: wanted.appointment).found
+                if SurgeryPlan.procedure(found["surgeryOD"] ?? "", eye: "") == nil
+                    && SurgeryPlan.procedure(found["surgeryOS"] ?? "", eye: "") == nil {
+                    problem = "No surgery was found under Surgery OD or Surgery OS in this visit's note, so the procedure box is left empty. Type it into the form."
+                }
+            }
             if wanted.type.usesVision {
                 let m = await letters.measurements(appointment: wanted.appointment)
                 found = m.found
