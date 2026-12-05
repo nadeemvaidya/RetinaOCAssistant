@@ -33,6 +33,13 @@ struct OutputJob: Identifiable {
     var sendTo: FormChoice?
 }
 
+/// A scan from the patient's chart, ready to print or send.
+struct ChartScan: Identifiable {
+    let id: Int
+    var title: String
+    var pdf: Data?
+}
+
 /// One line of what was done with a document.
 struct OutputNote: Identifiable {
     let id = UUID()
@@ -66,7 +73,10 @@ final class DocumentsModel: ObservableObject {
 
     let session: Session
     let letters: LettersModel
+    /// The day's scans found in the chart (the Images button). One that could not be opened has no PDF.
+    @Published var images: [ChartScan] = []
     private var vision: [String: String] = [:]
+    private var summaryText = ""
     private var doctorName = ""
 
     init(session: Session, letters: LettersModel) {
@@ -147,6 +157,8 @@ final class DocumentsModel: ObservableObject {
         loadError = nil
         notice = ""
         vision = [:]
+        summaryText = ""
+        images = []
         target = DocTarget(type: type, appointment: appointment, patientID: patientID, patientName: patientName, day: day)
     }
 
@@ -167,15 +179,14 @@ final class DocumentsModel: ObservableObject {
         livePDF = nil
     }
 
-    /// The words of the locked note's PDF. The link is DrChrono's own short-lived download address, so it is
-    /// fetched without the sign-in token.
-    private static func noteText(_ url: URL) async -> String? {
+    /// A file from the chart. The link is DrChrono's own short-lived download address, so it is fetched
+    /// without the sign-in token.
+    private static func download(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        let text = DocPDF.text(of: data)
-        return text.isEmpty ? nil : text
+              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+        return data
     }
 
     /// Reads the patient's details (and, for forms that use them, the vision values from the visit).
@@ -188,41 +199,39 @@ final class DocumentsModel: ObservableObject {
             let p = try await letters.api.demographics(patient: wanted.patientID)
             var found: [String: String] = [:]
             var problem = ""
+            var summary = ""
+            var scans: [ChartScan] = []
             if wanted.type.usesVision {
-                // Looked for in turn: the Vital Flowsheet, note fields with those names, the wording of
-                // the note's fields, and last the locked note's own PDF.
-                func add(_ more: [String: String]) { for (k, v) in more where found[k] == nil { found[k] = v } }
-                var complete: Bool { FormVariables.vision.allSatisfy { found[$0] != nil } }
-                var failures: [String] = []
-                var notePDF: URL?
-                do {
-                    let sheet = try await letters.api.flowsheet(appointment: wanted.appointment)
-                    notePDF = sheet.notePDF
-                    add(FormVariables.vision(note: sheet.vitals, names: settings.visionFields))
-                    if sheet.unnamed {
-                        failures.append("The Vital Flowsheet could not be read: sign out and sign in again in Settings > Sign-In so DrChrono grants the settings permission.")
-                    }
-                } catch { failures.append(session.describe(error)) }
-                if !complete {
-                    do {
-                        let values = try await letters.api.noteValues(appointment: wanted.appointment)
-                        let filled = values.filter { !$0.value.isEmpty }
-                        try await letters.catalog.resolve(filled.map { $0.fieldID }, api: letters.api)
-                        let named = filled.compactMap { v in letters.catalog.field(v.fieldID).map { (name: $0.name, value: v.value) } }
-                        add(FormVariables.vision(note: named, names: settings.visionFields))
-                        if !complete {
-                            let text = named.map { $0.name + ": " + $0.value }.joined(separator: "\n")
-                            add(FormVariables.vision(text: text, names: settings.visionFields))
-                        }
-                    } catch { failures.append(session.describe(error)) }
-                }
-                if !complete, let url = notePDF, let text = await Self.noteText(url) {
-                    add(FormVariables.vision(text: text, names: settings.visionFields))
-                }
+                let m = await letters.measurements(appointment: wanted.appointment)
+                found = m.found
                 let missing = FormVariables.vision.filter { found[$0] == nil }
                 if !missing.isEmpty {
                     problem = "Not found in this visit's note: \(missing.joined(separator: ", ")). Those boxes are left empty."
-                    if let first = failures.first { problem += " " + first }
+                    if let first = m.failures.first { problem += " " + first }
+                }
+            }
+            if wanted.type.style == .visitSummary {
+                let made = try await letters.summaryBody(appointment: wanted.appointment, patientName: p.fullName)
+                summary = made.body
+                var notes: [String] = []
+                if !made.locked { notes.append("The note for this visit is not locked yet, so the summary shows what is in it now.") }
+                if made.empty { notes.append("No note field is chosen yet. Tick the ones to include in the Referrer Letter; the summary uses the same ones.") }
+                problem = notes.joined(separator: " ")
+            }
+            if wanted.type.style == .images {
+                let all = try await letters.api.documents(patient: wanted.patientID, since: wanted.day)
+                let picked = ChartImages.pick(all, day: wanted.day, terms: settings.imageTerms)
+                for doc in picked {
+                    guard let url = doc.url, let file = await Self.download(url), let pdf = DocPDF.asPDF(file) else {
+                        scans.append(ChartScan(id: doc.id, title: doc.description, pdf: nil))
+                        continue
+                    }
+                    scans.append(ChartScan(id: doc.id, title: doc.description, pdf: pdf))
+                }
+                if picked.isEmpty {
+                    problem = "Nothing filed in the chart on \(Days.short(wanted.day)) matches \(ChartImages.terms(settings.imageTerms).joined(separator: " or ")). The names to look for are in Settings > Documents."
+                } else if scans.contains(where: { $0.pdf == nil }) {
+                    problem = "A file could not be opened here (it is not a PDF or a picture, or DrChrono did not send it)."
                 }
             }
             let visit = try? await letters.api.visit(wanted.appointment)
@@ -230,6 +239,8 @@ final class DocumentsModel: ObservableObject {
             guard target == wanted else { return }
             patient = p
             vision = found
+            summaryText = summary
+            images = scans
             doctorName = doctor
             notice = problem
         } catch {
@@ -302,6 +313,25 @@ final class DocumentsModel: ObservableObject {
         }
     }
 
+    /// The After Visit Summary: the letterhead, the title, then what the referrer letter says of the visit.
+    func makeSummary() {
+        guard let t = target, let p = patient else { return }
+        let content = LetterWriter.summary(patientName: p.fullName, dob: p.dob, visitDay: t.day, body: summaryText,
+                                           settings: letters.cfg.letter, today: Date())
+        finish(LetterPDF.render(content, letterhead: settings.letterheadURL, signature: nil))
+    }
+
+    /// The chosen scans, one after another.
+    func makeImages(_ ids: Set<Int>) {
+        let chosen = images.filter { ids.contains($0.id) }.compactMap { $0.pdf }
+        guard !chosen.isEmpty else {
+            resetOutput()
+            job = nil
+            return
+        }
+        finish(DocPDF.join(chosen))
+    }
+
     func makeHandouts(_ ids: Set<UUID>) {
         let chosen = settings.handouts.filter { ids.contains($0.id) }
         finish(DocPDF.join(chosen.compactMap { data($0.file) }))
@@ -327,7 +357,7 @@ final class DocumentsModel: ObservableObject {
     /// Once a document has gone out (printed, emailed or faxed), a copy goes in the chart, for the kinds
     /// that are kept there.
     private func chartAfterSending() async {
-        guard let j = job, j.type.offersChart, !savedToChart else { return }
+        guard let j = job, j.type.offersChart, j.type.autoChart, !savedToChart else { return }
         await saveToChart()
     }
 

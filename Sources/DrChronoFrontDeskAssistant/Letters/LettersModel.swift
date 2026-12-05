@@ -1,5 +1,8 @@
 import AppKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(Combine)
 import Combine
 #endif
@@ -11,6 +14,8 @@ struct Draft {
     var patient: PatientInfo
     var doctorName: String
     var diagnoses: [Diagnosis]
+    /// The vision and eye pressures found for the visit (visionOD, visionOS, iopOD, iopOS).
+    var measured: [String: String] = [:]
     /// Every filled-in field of the note, each marked in or out of the letter.
     var items: [NoteItem]
     /// Opening sentence, diagnoses, plan and closing sentence. The same for every recipient; editable.
@@ -210,7 +215,73 @@ final class LettersModel: ObservableObject {
 
     private func makeBody(_ d: Draft) -> String {
         LetterWriter.body(patientName: d.patient.fullName, visitDay: d.visit.day, diagnoses: d.diagnoses,
-                          plan: d.items.filter { $0.included }.map { $0.text }, settings: cfg.letter)
+                          plan: d.items.filter { $0.included }.map { $0.text }, settings: cfg.letter,
+                          measured: d.measured)
+    }
+
+    /// The words of the locked note's PDF. The link is DrChrono's own short-lived download address, so it is
+    /// fetched without the sign-in token.
+    private static func noteText(_ url: URL) async -> String? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let text = DocPDF.text(of: data)
+        return text.isEmpty ? nil : text
+    }
+
+    /// The vision, pinhole and eye pressure values for a visit. Looked for in turn: the Vital Flowsheet,
+    /// note fields with those names, the wording of the note's fields, and last the locked note's own PDF.
+    /// `failures` says what could not be read, in words a person can act on.
+    func measurements(appointment: Int) async -> (found: [String: String], failures: [String]) {
+        let names = DocSettings.load(from: AppPaths.documents).visionFields
+        var found: [String: String] = [:]
+        var failures: [String] = []
+        func add(_ more: [String: String]) { for (k, v) in more where found[k] == nil { found[k] = v } }
+        var complete: Bool { FormVariables.measured.allSatisfy { found[$0] != nil } }
+        var notePDF: URL?
+        do {
+            let sheet = try await api.flowsheet(appointment: appointment)
+            notePDF = sheet.notePDF
+            add(FormVariables.vision(note: sheet.vitals, names: names))
+            if sheet.unnamed {
+                failures.append("The Vital Flowsheet could not be read: sign out and sign in again in Settings > Sign-In so DrChrono grants the settings permission.")
+            }
+        } catch { failures.append(describe(error)) }
+        if !complete {
+            do {
+                let values = try await api.noteValues(appointment: appointment)
+                let filled = values.filter { !$0.value.isEmpty }
+                try await catalog.resolve(filled.map { $0.fieldID }, api: api)
+                let named = filled.compactMap { v in catalog.field(v.fieldID).map { (name: $0.name, value: v.value) } }
+                add(FormVariables.vision(note: named, names: names))
+                if !complete {
+                    add(FormVariables.vision(text: named.map { $0.name + ": " + $0.value }.joined(separator: "\n"), names: names))
+                }
+            } catch { failures.append(describe(error)) }
+        }
+        if !complete, let url = notePDF, let text = await Self.noteText(url) {
+            add(FormVariables.vision(text: text, names: names))
+        }
+        return (found, failures)
+    }
+
+    /// What the After Visit Summary says: the same fields, in the same order, as the referrer letter,
+    /// without the sentences written to a doctor. `locked` is false while the note can still change.
+    func summaryBody(appointment: Int, patientName: String) async throws -> (body: String, locked: Bool, empty: Bool) {
+        guard let visit = try await api.visit(appointment) else {
+            throw DCError.unexpected("DrChrono did not return this visit.")
+        }
+        let values = try await api.noteValues(appointment: visit.id)
+        try await catalog.resolve(values.filter { !$0.value.isEmpty }.map { $0.fieldID }, api: api)
+        let items = NoteText.items(values: values, catalog: catalog, rules: cfg.fields)
+        let names = await icd.names(for: visit.icd10)
+        let measured = await measurements(appointment: visit.id).found
+        let plan = items.filter { $0.included }.map { $0.text }
+        let body = LetterWriter.body(patientName: patientName, visitDay: visit.day,
+                                     diagnoses: visit.icd10.map { Diagnosis(code: $0, name: names[ICD.key($0)] ?? "") },
+                                     plan: plan, settings: cfg.letter, measured: measured, wording: false)
+        return (body, visit.locked, plan.isEmpty)
     }
 
     /// Opens the letter for a visit (from the Fax Letter button on the schedule).
@@ -251,6 +322,8 @@ final class LettersModel: ObservableObject {
             let items = NoteText.items(values: values, catalog: catalog, rules: cfg.fields)
             let names = await icd.names(for: visit.icd10)
             let doctor = await doctorName(visit.doctorID)
+            let eyes = await measurements(appointment: visit.id)
+            let measured = eyes.found
             guard target == wanted else { return }        // the person closed it or opened another
 
             merge(patient: patient)
@@ -258,12 +331,17 @@ final class LettersModel: ObservableObject {
             var d = Draft(visit: visit, patient: patient, doctorName: doctor,
                           diagnoses: visit.icd10.map { Diagnosis(code: $0, name: names[ICD.key($0)] ?? "") },
                           items: items)
+            d.measured = measured
             d.body = makeBody(d)
             var warnings: [String] = []
             if values.isEmpty {
                 warnings.append("DrChrono returned no note fields for this visit, so the plan is empty. Type it in, or check the API application's permissions.")
             } else if !items.contains(where: { $0.included }) {
                 warnings.append("No note field is chosen for the letter yet. Tick the ones to include under \"Fields from the note\".")
+            }
+            if LetterWriter.examSentence(measured).isEmpty {
+                warnings.append("The vision and eye pressures were not found for this visit, so that sentence is left out."
+                                + (eyes.failures.first.map { " " + $0 } ?? ""))
             }
             if visit.icd10.isEmpty { warnings.append("The visit has no diagnosis codes.") }
             else if d.diagnoses.contains(where: { $0.name.isEmpty }) { warnings.append("Some diagnosis names could not be looked up; the codes are shown instead.") }

@@ -78,14 +78,22 @@ enum LetterPDF {
         for line in c.practiceLines { add(line, to: p.head, font(10), paragraph(.center)) }
         trim(p.head)
 
-        add(c.date, to: p.main, body, paragraph(.left))
-        gap(p.main)
-        for line in c.recipient { add(line, to: p.main, body, paragraph(.left)) }
-        gap(p.main)
-        for (i, line) in c.regarding.enumerated() { add(line, to: p.main, i == 0 ? bold : body, paragraph(.left)) }
-        gap(p.main)
-        add(c.salutation, to: p.main, body, paragraph(.left))
-        gap(p.main)
+        if c.title.isEmpty {
+            add(c.date, to: p.main, body, paragraph(.left))
+            gap(p.main)
+            for line in c.recipient { add(line, to: p.main, body, paragraph(.left)) }
+            gap(p.main)
+            for (i, line) in c.regarding.enumerated() { add(line, to: p.main, i == 0 ? bold : body, paragraph(.left)) }
+            gap(p.main)
+            add(c.salutation, to: p.main, body, paragraph(.left))
+            gap(p.main)
+        } else {
+            // A summary: the title, then who and when. No recipient and no greeting.
+            add(c.title, to: p.main, font(size + 3, bold: true), paragraph(.center))
+            gap(p.main)
+            for (i, line) in c.regarding.enumerated() { add(line, to: p.main, i == 0 ? bold : body, paragraph(.left)) }
+            gap(p.main)
+        }
 
         let lines = c.body.components(separatedBy: "\n")
         var i = 0
@@ -117,8 +125,10 @@ enum LetterPDF {
             add(line, to: p.main, isHeading ? bold : body, paragraph(.left, spacing: 1, indent: isListLine ? 12 : 0))
             i += 1
         }
-        gap(p.main)
-        if let signOff = c.closing.first { add(signOff, to: p.main, body, paragraph(.left)) }
+        if let signOff = c.closing.first {
+            gap(p.main)
+            add(signOff, to: p.main, body, paragraph(.left))
+        }
         trim(p.main)
 
         for line in c.closing.dropFirst() { add(line, to: p.tail, body, paragraph(.left)) }

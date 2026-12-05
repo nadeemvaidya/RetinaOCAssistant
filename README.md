@@ -113,6 +113,8 @@ is clicked. Email and fax ask first.
 | **Surgical Packet** | Every form of the picked surgery center, filled in and put one after another | Each center has its own forms, added under its entry in Settings > Documents. No Save to Chart. |
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
 | **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
+| **After Visit Summary** | The letterhead, "After Visit Summary", the patient and the date, then the same text as the referrer letter (the note fields ticked there, in that order) without the sentences written to a doctor | Works before the note is locked. A copy goes in the chart only when Save to Chart is clicked. |
+| **Images** | The scans filed in the chart on the day of the visit whose names match Settings > Documents > "Images to look for" (to start with: OCT Mac, OCT RNFL) | Tick the ones to include. PDFs and pictures are put one after another. Not saved to the chart again. |
 
 **Doctors are written as "Dr."**: a referrer with MD, DO, OD or another doctoral degree after the name is
 "Dr. Jane Smith" in the address line and "Dear Dr. Smith:" in the greeting, and the same in a Referral Request.
@@ -405,3 +407,11 @@ patient record, and faxing. Try each on the test patient first, in test mode.
 * `Sources/DrChronoFrontDeskAssistant`: the Mac app (the folder keeps its first name). `Documents/` is the visit documents. `Shared/` (app, sign-in, settings window, first-launch
   copy), `Copay/` (schedule and main window), `Letters/` (referrers, letter, fax), `Filer/` (folder watching,
   filing, Chart Filer window).
+
+## Vision and eye pressure in the letter
+
+The referrer letter and the After Visit Summary say, before the diagnoses: "The vision was … in the right eye
+and … in the left eye. The intraocular pressures were …mmHg right eye and …mmHg left eye." The values are
+visionOD, visionOS, iopOD and iopOS, read the same way as for the forms (Vital Flowsheet first). An eye with
+no value is left out; a sentence with no values is not written. The names to look for are in
+Settings > Documents.

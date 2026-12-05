@@ -207,12 +207,15 @@ struct DocumentsSettingsTab: View {
                     TextField("Request", text: $docs.settings.referralRequest)
                 }
                 Divider()
+                HStack { Text("Images to look for"); TextField("OCT Mac, OCT RNFL", text: $docs.settings.imageTerms) }
+                note("The Images button shows what was filed in the chart on the day of the visit under these names. Separate them with commas; the words may be in any order.")
+                Divider()
                 HStack { Text("Email subject"); TextField("Subject", text: $docs.settings.emailSubject) }
                 HStack { Text("Email text"); TextField("Text", text: $docs.settings.emailBody) }
                 note("Keep patient details out of the subject and the text.")
                 Divider()
-                Text("Names of the vision entries in DrChrono (Vital Flowsheet or note)")
-                ForEach(FormVariables.vision, id: \.self) { key in
+                Text("Names of the vision and eye pressure entries in DrChrono (Vital Flowsheet or note)")
+                ForEach(FormVariables.measured, id: \.self) { key in
                     HStack { Text(key).frame(width: 90, alignment: .leading); TextField(key, text: visionField(key)) }
                 }
                 note("Capitals, spaces and punctuation do not matter. When no entry has these names, the vision is read from the wording of the visit's note, for example \"VA OD 20/40 PH 20/30 OS 20/25\". Check the boxes on the form before it goes out.")

@@ -46,6 +46,28 @@ struct EditablePDF: NSViewRepresentable {
 enum DocPDF {
     // MARK: Forms
 
+    /// A file from the chart as a PDF: a PDF as it is, a picture (JPEG, PNG, TIFF) on a page of its own,
+    /// turned sideways when the picture is wider than it is tall. nil for anything else.
+    static func asPDF(_ file: Data) -> Data? {
+        if let doc = PDFDocument(data: file), doc.pageCount > 0 { return file }
+        guard let source = CGImageSourceCreateWithData(file as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width > 0, image.height > 0 else { return nil }
+        let wide = image.width > image.height
+        var box = CGRect(x: 0, y: 0, width: wide ? 792 : 612, height: wide ? 612 : 792)
+        let out = NSMutableData()
+        guard let consumer = CGDataConsumer(data: out as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        let room = box.insetBy(dx: 18, dy: 18)
+        let scale = min(room.width / CGFloat(image.width), room.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        ctx.beginPDFPage(nil)
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return out as Data
+    }
+
     /// Every word in a PDF, page after page. Empty for a scan.
     static func text(of pdf: Data) -> String {
         PDFDocument(data: pdf)?.string ?? ""

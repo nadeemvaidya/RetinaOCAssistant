@@ -239,6 +239,9 @@ public struct LetterContent: Equatable, Sendable {
     public var body: String
     public var closing: [String]
     public var footer: String
+    /// Set for a summary: printed bold and centred under the letterhead, in place of the date, the
+    /// recipient and the greeting. Empty for a letter.
+    public var title = ""
 }
 
 public enum LetterWriter {
@@ -248,14 +251,18 @@ public enum LetterWriter {
 
     /// The part of the letter a person reviews and may edit: opening sentence, diagnoses, plan, closing sentence.
     /// It is the same for every recipient.
+    /// `measured` holds visionOD, visionOS, iopOD and iopOS where they were found. `wording: false` leaves
+    /// out the opening and closing sentences, which are written to a doctor (the After Visit Summary).
     public static func body(patientName: String, visitDay: String, diagnoses: [Diagnosis], plan: [String],
-                            settings: LetterSettings) -> String {
+                            settings: LetterSettings, measured: [String: String] = [:], wording: Bool = true) -> String {
         var parts: [String] = []
         let intro = settings.intro
             .replacingOccurrences(of: "{patient}", with: patientName)
             .replacingOccurrences(of: "{date}", with: Days.long(visitDay))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !intro.isEmpty { parts.append(intro) }
+        if wording && !intro.isEmpty { parts.append(intro) }
+        let exam = examSentence(measured)
+        if !exam.isEmpty { parts.append(exam) }
 
         if !diagnoses.isEmpty {
             // Names only: the reader is a doctor, not a biller. A code is printed only for a diagnosis with no name.
@@ -279,8 +286,45 @@ public enum LetterWriter {
         }
 
         let closing = settings.closing.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !closing.isEmpty { parts.append(closing) }
+        if wording && !closing.isEmpty { parts.append(closing) }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// "The vision was 20/40 in the right eye and 20/25 in the left eye. The intraocular pressures were
+    /// 15mmHg right eye and 16mmHg left eye." An eye with no value is left out, and so is a sentence
+    /// with no values at all.
+    public static func examSentence(_ measured: [String: String]) -> String {
+        func value(_ key: String) -> String { (measured[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func mmHg(_ key: String) -> String {
+            var v = value(key)
+            if let r = v.range(of: "\\s*mm\\s*hg\\.?$", options: [.regularExpression, .caseInsensitive]) { v.removeSubrange(r) }
+            return v.isEmpty ? "" : v + "mmHg"
+        }
+        var out: [String] = []
+        let vr = value("visionOD"), vl = value("visionOS")
+        if !vr.isEmpty && !vl.isEmpty { out.append("The vision was \(vr) in the right eye and \(vl) in the left eye.") }
+        else if !vr.isEmpty { out.append("The vision was \(vr) in the right eye.") }
+        else if !vl.isEmpty { out.append("The vision was \(vl) in the left eye.") }
+        let pr = mmHg("iopOD"), pl = mmHg("iopOS")
+        if !pr.isEmpty && !pl.isEmpty { out.append("The intraocular pressures were \(pr) right eye and \(pl) left eye.") }
+        else if !pr.isEmpty { out.append("The intraocular pressure was \(pr) right eye.") }
+        else if !pl.isEmpty { out.append("The intraocular pressure was \(pl) left eye.") }
+        return out.joined(separator: " ")
+    }
+
+    /// The After Visit Summary: the letterhead, the title, who and when, then the body. No recipient,
+    /// greeting or signature.
+    public static func summary(patientName: String, dob: String, visitDay: String, body: String,
+                               settings: LetterSettings, today: Date) -> LetterContent {
+        var regarding = [patientName]
+        if !dob.isEmpty { regarding.append("Date of birth: \(Days.short(dob))") }
+        regarding.append("Date of visit: \(Days.long(visitDay))")
+        return LetterContent(practiceName: settings.practiceName.trimmingCharacters(in: .whitespaces),
+                             practiceLines: lines(settings.practiceLines),
+                             date: Days.long(Days.iso(today)), recipient: [], regarding: regarding, salutation: "",
+                             body: body.trimmingCharacters(in: .whitespacesAndNewlines), closing: [],
+                             footer: settings.footer.trimmingCharacters(in: .whitespacesAndNewlines),
+                             title: "After Visit Summary")
     }
 
     /// A recipient's name taken apart. nil for an office, or a name that cannot be read as a person's.

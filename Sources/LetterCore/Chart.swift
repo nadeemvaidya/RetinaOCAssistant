@@ -163,6 +163,9 @@ public enum Days {
 
     public static func iso(_ date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
 
+    /// "2026-11-29" -> that day; nil for anything unreadable.
+    public static func date(_ iso: String) -> Date? { formatter("yyyy-MM-dd").date(from: String(iso.prefix(10))) }
+
     /// "2026-11-29..." -> "November 29, 2026". Anything unreadable is returned as it came.
     public static func long(_ iso: String) -> String {
         guard let d = formatter("yyyy-MM-dd").date(from: String(iso.prefix(10))) else { return iso }

@@ -20,6 +20,10 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
         case pdfForm
         /// PDFs from Settings, handed out as they are.
         case handouts
+        /// What the referrer letter says, for the patient: letterhead, a title, and the note's chosen fields.
+        case visitSummary
+        /// The day's scans (OCT) from the patient's chart, to print or send.
+        case images
     }
 
     public var id: String
@@ -34,12 +38,15 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
     public var chartOnPrint = false
     /// Read the vision fields from the visit's note before filling the form.
     public var usesVision = false
+    /// Save a copy to the chart by itself once the document is printed, emailed or faxed. When false the
+    /// Save to Chart button is still there, and nothing is filed until it is clicked.
+    public var autoChart = true
 
     public init(id: String, title: String, icon: String, style: Style, choiceLabel: String = "",
-                offersChart: Bool = true, chartOnPrint: Bool = false, usesVision: Bool = false) {
+                offersChart: Bool = true, chartOnPrint: Bool = false, usesVision: Bool = false, autoChart: Bool = true) {
         self.id = id; self.title = title; self.icon = icon; self.style = style
         self.choiceLabel = choiceLabel; self.offersChart = offersChart
-        self.chartOnPrint = chartOnPrint; self.usesVision = usesVision
+        self.chartOnPrint = chartOnPrint; self.usesVision = usesVision; self.autoChart = autoChart
     }
 
     public init(from decoder: Decoder) throws {
@@ -52,6 +59,7 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
         offersChart = try c.decodeIfPresent(Bool.self, forKey: .offersChart) ?? true
         chartOnPrint = try c.decodeIfPresent(Bool.self, forKey: .chartOnPrint) ?? false
         usesVision = try c.decodeIfPresent(Bool.self, forKey: .usesVision) ?? false
+        autoChart = try c.decodeIfPresent(Bool.self, forKey: .autoChart) ?? true
     }
 
     /// A plain file name for this kind: "Work Excuse" -> "WorkExcuse.pdf". Never holds a patient's name.
@@ -63,6 +71,8 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
 
 public enum DocumentCatalog {
     public static let referrerLetter = "referrer-letter"
+    public static let visitSummary = "visit-summary"
+    public static let images = "images"
 
     /// The buttons, in the order they are shown.
     public static let builtIn: [DocumentType] = [
@@ -76,6 +86,8 @@ public enum DocumentCatalog {
         DocumentType(id: "handouts", title: "Handouts", icon: "doc.on.doc", style: .handouts, offersChart: false),
         DocumentType(id: "drug-auth", title: "Drug Authorization", icon: "pills", style: .pdfForm,
                      choiceLabel: "Insurance company"),
+        DocumentType(id: visitSummary, title: "After Visit Summary", icon: "doc.text", style: .visitSummary, autoChart: false),
+        DocumentType(id: images, title: "Images", icon: "photo.on.rectangle", style: .images, offersChart: false),
     ]
 }
 
@@ -197,6 +209,9 @@ public struct FormChoice: Codable, Identifiable, Equatable, Sendable {
 
 public enum FormVariables {
     public static let vision = ["visionOD", "visionOS", "pinholeOD", "pinholeOS"]
+    public static let pressure = ["iopOD", "iopOS"]
+    /// Everything read from the visit's Vital Flowsheet or note.
+    public static let measured = vision + pressure
 
     public static let all: [FormVariable] = [
         FormVariable(key: "patient.fullName", label: "Patient: first and last name"),
@@ -231,6 +246,8 @@ public enum FormVariables {
         FormVariable(key: "visionOS", label: "Vision, left eye (visionOS)"),
         FormVariable(key: "pinholeOD", label: "Pinhole, right eye (pinholeOD)"),
         FormVariable(key: "pinholeOS", label: "Pinhole, left eye (pinholeOS)"),
+        FormVariable(key: "iopOD", label: "Eye pressure, right eye (iopOD)"),
+        FormVariable(key: "iopOS", label: "Eye pressure, left eye (iopOS)"),
         FormVariable(key: "choice.name", label: "The surgery center or insurer picked: name"),
         FormVariable(key: "choice.fax", label: "The surgery center or insurer picked: fax"),
         FormVariable(key: "choice.phone", label: "The surgery center or insurer picked: phone"),
@@ -257,7 +274,7 @@ public enum FormVariables {
             "choice.name": choice?.name ?? "", "choice.fax": choice.map { FaxNumber.pretty($0.fax) } ?? "",
             "choice.phone": choice?.phone ?? "",
         ]
-        for key in vision.keys where FormVariables.vision.contains(key) { v[key] = vision[key] }
+        for key in vision.keys where FormVariables.measured.contains(key) { v[key] = vision[key] }
         return v
     }
 
@@ -270,6 +287,9 @@ public enum FormVariables {
         let left = k.contains("left") || k.hasSuffix("os") || k.hasPrefix("os")
         if has("pinhole") {
             return right ? "pinholeOD" : left ? "pinholeOS" : nil
+        }
+        if k.hasPrefix("iop") || has("pressure", "tonometry") {
+            return right ? "iopOD" : left ? "iopOS" : nil
         }
         if has("vision", "acuity") || k.hasPrefix("va") {
             return right ? "visionOD" : left ? "visionOS" : nil
@@ -307,7 +327,7 @@ public enum FormVariables {
     /// in the DrChrono note; case, spaces and punctuation are ignored.
     public static func vision(note: [(name: String, value: String)], names: [String: String]) -> [String: String] {
         var out: [String: String] = [:]
-        for key in vision {
+        for key in measured {
             let wanted = nameKey(names[key] ?? key)
             guard !wanted.isEmpty else { continue }
             if let hit = note.first(where: { nameKey($0.name) == wanted && !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }) {
@@ -321,14 +341,17 @@ public enum FormVariables {
     /// their own: "VA OD 20/40 PH 20/30 OS 20/25", "visionOD: 20/40", "Pinhole OS NI". The first value
     /// found for each variable wins. `names` is the same variable -> name list as above.
     public static func vision(text: String, names: [String: String] = [:]) -> [String: String] {
-        var joined: [String: (pinhole: Bool, right: Bool)] = [
-            "visionod": (false, true), "visionos": (false, false), "pinholeod": (true, true), "pinholeos": (true, false),
-            "vaod": (false, true), "vaos": (false, false), "phod": (true, true), "phos": (true, false),
+        // kind: 0 vision, 1 pinhole, 2 eye pressure
+        var joined: [String: (kind: Int, right: Bool)] = [
+            "visionod": (0, true), "visionos": (0, false), "pinholeod": (1, true), "pinholeos": (1, false),
+            "vaod": (0, true), "vaos": (0, false), "phod": (1, true), "phos": (1, false),
+            "iopod": (2, true), "iopos": (2, false), "taod": (2, true), "taos": (2, false),
         ]
-        for key in vision {
+        for key in measured {
             let n = nameKey(names[key] ?? key)
-            if n.count >= 4 { joined[n] = (key.hasPrefix("pinhole"), key.hasSuffix("OD")) }
+            if n.count >= 4 { joined[n] = (key.hasPrefix("pinhole") ? 1 : key.hasPrefix("iop") ? 2 : 0, key.hasSuffix("OD")) }
         }
+        let pressureWords: Set<String> = ["iop", "iops", "ta", "tapp", "tappl", "tonometry", "pressure", "pressures", "tonopen", "applanation"]
         let visionWords: Set<String> = ["va", "vision", "acuity", "vasc", "vacc", "dva", "bcva", "ucva", "visionsc", "visioncc"]
         let pinholeWords: Set<String> = ["ph", "pinhole", "pinholes"]
         let quiet: Set<String> = ["eye", "sc", "cc", "the", "distance", "dist", "visual", "with", "without", "correction",
@@ -343,8 +366,9 @@ public enum FormVariables {
         var leading = false             // "Pinhole: OD .. OS .." - pinhole stays on for both eyes
         var seen = false                // a vision or pinhole word came first, so a value here is an acuity
         var gotVision = false           // the eye in hand already has its vision ("OD 20/40 PH 20/30")
+        var pressure = false            // "IOP OD 15 OS 16" - the numbers that follow are eye pressures
         var noise = 0
-        func reset() { right = nil; pinhole = false; leading = false; seen = false; gotVision = false; noise = 0 }
+        func reset() { right = nil; pinhole = false; leading = false; seen = false; gotVision = false; pressure = false; noise = 0 }
 
         var i = 0
         while i < tokens.count {
@@ -353,12 +377,19 @@ public enum FormVariables {
             let plain = raw.lowercased() == word          // letters only
             i += 1
             if plain, let j = joined[word] {
-                right = j.right; pinhole = j.pinhole; leading = false; seen = true; gotVision = false; noise = 0
+                right = j.right; pinhole = j.kind == 1; pressure = j.kind == 2
+                leading = false; seen = true; gotVision = false; noise = 0
+            } else if plain, pressureWords.contains(word) {
+                pressure = true; pinhole = false; leading = false; right = nil; noise = 0
             } else if plain, visionWords.contains(word) {
-                pinhole = false; leading = false; seen = true; noise = 0
+                pinhole = false; pressure = false; leading = false; seen = true; noise = 0
             } else if plain, pinholeWords.contains(word) {
                 leading = !(right != nil && gotVision)
-                pinhole = true; seen = true; noise = 0
+                pinhole = true; pressure = false; seen = true; noise = 0
+            } else if pressure, let r = right, let value = pressureValue(raw) {
+                let key = r ? "iopOD" : "iopOS"
+                if out[key] == nil { out[key] = value }
+                right = nil; noise = 0
             } else if plain, ["od", "right"].contains(word) || ["os", "left"].contains(word) {
                 right = ["od", "right"].contains(word)
                 if !leading { pinhole = false }
@@ -381,6 +412,14 @@ public enum FormVariables {
             }
         }
         return out
+    }
+
+    /// "15", "15.5", "15mmHg" -> the number as written; nil for anything that is not a believable eye pressure.
+    static func pressureValue(_ token: String) -> String? {
+        var t = token.trimmingCharacters(in: CharacterSet(charactersIn: ".,;"))
+        if t.lowercased().hasSuffix("mmhg") { t = String(t.dropLast(4)) }
+        guard !t.isEmpty, t.count <= 4, t.allSatisfy({ $0.isNumber || $0 == "." }), let n = Double(t), n >= 1, n <= 80 else { return nil }
+        return t
     }
 
     /// "20/40", "20/25-2", "CF", "HM", "LP", "NLP", "NI" (no improvement) - or nil for anything else.
@@ -458,6 +497,9 @@ public struct DocSettings: Codable, Equatable, Sendable {
     /// An email to a patient. Never put patient details in either.
     public var emailSubject = "From Retina Orange County"
     public var emailBody = "Please see the attached document from our office."
+    /// What the Images button looks for among the documents filed in the chart on the day of the visit,
+    /// separated by commas. Each is matched by its words, in any order: "OCT Mac" finds "Macula OCT OU".
+    public var imageTerms = "OCT Mac, OCT RNFL"
 
     public init() {}
 
@@ -478,6 +520,7 @@ public struct DocSettings: Codable, Equatable, Sendable {
         referralRequest = try c.decodeIfPresent(String.self, forKey: .referralRequest) ?? d.referralRequest
         emailSubject = try c.decodeIfPresent(String.self, forKey: .emailSubject) ?? d.emailSubject
         emailBody = try c.decodeIfPresent(String.self, forKey: .emailBody) ?? d.emailBody
+        imageTerms = try c.decodeIfPresent(String.self, forKey: .imageTerms) ?? d.imageTerms
     }
 
     private static func stored(_ file: String) -> URL? {
@@ -905,5 +948,66 @@ public enum Outbound {
         }
         out.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return out
+    }
+}
+
+// MARK: - Scans kept in the chart
+
+/// A document in the patient's DrChrono chart.
+public struct ChartDocument: Identifiable, Equatable, Sendable {
+    public var id: Int
+    public var description: String
+    /// YYYY-MM-DD, the date the document is filed under.
+    public var date: String
+    /// DrChrono's own short-lived download address for the file.
+    public var url: URL?
+
+    public init(id: Int, description: String, date: String, url: URL?) {
+        self.id = id; self.description = description; self.date = date; self.url = url
+    }
+
+    public init?(_ d: [String: Any]) {
+        guard let id = J.int(d["id"]), !J.bool(d["archived"]) else { return nil }
+        let link = URL(string: J.str(d["document"]))
+        self.init(id: id, description: J.str(d["description"]).trimmingCharacters(in: .whitespacesAndNewlines),
+                  date: String(J.str(d["date"]).prefix(10)), url: link?.scheme == "https" ? link : nil)
+    }
+}
+
+public enum ChartImages {
+    private static func words(_ s: String) -> [String] {
+        s.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+    }
+
+    /// "OCT Mac, OCT RNFL" -> ["OCT Mac", "OCT RNFL"]
+    public static func terms(_ list: String) -> [String] {
+        list.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !words($0).isEmpty }
+    }
+
+    /// true when every word of one of the terms starts a word of the description, in any order:
+    /// "OCT Mac" matches "OCT Macula OU" and "Mac OCT", but not "Octopus visual field".
+    public static func matches(_ description: String, terms: [String]) -> Bool {
+        let have = words(description)
+        return terms.contains { term in
+            let want = words(term)
+            return !want.isEmpty && want.allSatisfy { w in have.contains { $0 == w || ($0.hasPrefix(w) && w.count >= 3) } }
+        }
+    }
+
+    /// The day's documents that match, in the order DrChrono lists them.
+    public static func pick(_ all: [ChartDocument], day: String, terms: String) -> [ChartDocument] {
+        let wanted = self.terms(terms)
+        return all.filter { $0.date == day && $0.url != nil && matches($0.description, terms: wanted) }
+    }
+}
+
+extension DrChrono {
+    /// The documents filed in a patient's chart on or after a day (asked for from the day before, since
+    /// DrChrono filters by when a document was last changed, in its own clock).
+    public func documents(patient: Int, since day: String) async throws -> [ChartDocument] {
+        let from = Days.date(day).map { Days.iso($0.addingTimeInterval(-86_400)) } ?? day
+        return try await getAll("/api/documents", query: [("patient", String(patient)), ("since", from), ("page_size", "100")])
+            .compactMap { ChartDocument($0) }
     }
 }

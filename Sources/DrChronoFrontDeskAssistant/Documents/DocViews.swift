@@ -63,7 +63,7 @@ struct OutputBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let job = docs.job, job.type.offersChart, !docs.savedToChart {
+            if let job = docs.job, job.type.offersChart, job.type.autoChart, !docs.savedToChart {
                 Text("Printing, emailing or faxing this also saves a copy to the chart, as it is on screen then.")
                     .font(.caption).foregroundColor(.secondary)
             }
@@ -75,7 +75,7 @@ struct OutputBar: View {
                 if docs.busy { ProgressView().controlSize(.small) }
                 if let job = docs.job {
                     Button("Print") { Task { await docs.printOut() } }
-                        .help(job.type.offersChart ? "Prints, then saves a copy to the chart" : "Print")
+                        .help(job.type.offersChart && job.type.autoChart ? "Prints, then saves a copy to the chart" : "Print")
                     Button("Save to PDF") { docs.savePDF() }
                     TextField("Email address", text: $emailTo).frame(width: 190)
                     Button("Email") { confirmEmail = true }
@@ -150,6 +150,8 @@ struct DocSheet: View {
     @State private var choiceID: UUID?
     // Handouts
     @State private var handouts: Set<UUID> = []
+    // Images
+    @State private var scans: Set<Int> = []
     // Referral request
     @State private var search = ""
     @State private var groups: Set<String> = []
@@ -180,7 +182,7 @@ struct DocSheet: View {
                 if let job = docs.job {
                     EditablePDF(id: job.id, data: job.pdf) { docs.livePDF = $0 }
                 } else {
-                    Text(docs.loading ? "Reading the patient's details from DrChrono…" : "Nothing to show yet")
+                    Text(docs.loading ? "Reading from DrChrono…" : "Nothing to show yet")
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -206,6 +208,10 @@ struct DocSheet: View {
         case .workExcuse: docs.makeWorkExcuse()
         case .pdfForm:
             if target.type.choiceLabel.isEmpty || choices.isEmpty { docs.makeForm(choice: nil) }
+        case .visitSummary: docs.makeSummary()
+        case .images:
+            scans = Set(docs.images.filter { $0.pdf != nil }.map { $0.id })
+            docs.makeImages(scans)
         case .referrerLetter, .referralRequest, .handouts: break
         }
     }
@@ -229,6 +235,12 @@ struct DocSheet: View {
                 Text("The date and the wording come from Settings > Documents.").font(.caption).foregroundColor(.secondary)
             case .pdfForm: formSetup
             case .handouts: handoutSetup
+            case .visitSummary:
+                Text("The summary uses the note fields ticked in the Referrer Letter, in the same order. To change what it says, change them there and open the summary again.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("A copy goes in the chart only when Save to Chart is clicked.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .images: imageSetup
             case .referralRequest: referralSetup(p)
             case .referrerLetter: EmptyView()
             }
@@ -254,6 +266,24 @@ struct DocSheet: View {
             }
         }
         Text("The patient's details are filled in from DrChrono. Click a box in the form to type in it or correct it; what you type is what is printed, sent and saved.")
+            .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var imageSetup: some View {
+        if !docs.images.isEmpty {
+            Text("Filed in the chart on \(Days.short(target.day))").font(.headline)
+        }
+        ForEach(docs.images) { scan in
+            Toggle(scan.title.isEmpty ? "Scan" : scan.title, isOn: Binding(
+                get: { scans.contains(scan.id) },
+                set: { on in
+                    if on { scans.insert(scan.id) } else { scans.remove(scan.id) }
+                    docs.makeImages(scans)
+                }))
+                .disabled(scan.pdf == nil)
+        }
+        Text("These are already in the chart, so nothing more is saved there.")
             .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 

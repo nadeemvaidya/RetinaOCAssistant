@@ -26,7 +26,7 @@ func documentChecks() {
     same(v["visionOD"], "20/40", "vision variable")
     expect(v["other"] == nil, "only known vision keys are taken")
     same(v["choice.fax"], "(714) 555-0123", "choice fax variable")
-    expect(Set(FormVariables.all.map { $0.key }).isSubset(of: Set(v.keys).union(FormVariables.vision)), "every listed variable has a value")
+    expect(Set(FormVariables.all.map { $0.key }).isSubset(of: Set(v.keys).union(FormVariables.measured)), "every listed variable has a value")
 
     same(FormVariables.guess(field: "Patient Last Name"), "patient.last", "guess last name")
     same(FormVariables.guess(field: "DOB"), "patient.dob", "guess dob")
@@ -42,7 +42,8 @@ func documentChecks() {
          ["visionOD": "20/25"], "vision fields found by name, empty ones skipped")
 
     same(FormVariables.vision(text: "Exam\nVA: OD 20/40 PH 20/30, OS 20/25-2 PH NI\nIOP OD 15 OS 16"),
-         ["visionOD": "20/40", "pinholeOD": "20/30", "visionOS": "20/25-2", "pinholeOS": "NI"], "vision read from a line of the note")
+         ["visionOD": "20/40", "pinholeOD": "20/30", "visionOS": "20/25-2", "pinholeOS": "NI", "iopOD": "15", "iopOS": "16"],
+         "vision and pressures read from lines of the note")
     same(FormVariables.vision(text: "visionOD: 20/50\nvisionOS: CF 3ft\npinholeOD: 20/40\npinholeOS:\nPlan: return 4 weeks"),
          ["visionOD": "20/50", "visionOS": "CF 3ft", "pinholeOD": "20/40"], "vision read from named lines, an empty one skipped")
     same(FormVariables.vision(text: "Pinhole: OD 20/30 OS 20/25. Visual acuity right eye 20/60, left eye HM."),
@@ -57,6 +58,65 @@ func documentChecks() {
          ["visionOD": "20/30", "visionOS": "20/70"], "the names from Settings are recognised")
     same(FormVariables.vision(note: [(name: "visionOD", value: "20/40"), (name: "Weight", value: "150")], names: [:]),
          ["visionOD": "20/40"], "flowsheet entries found by name")
+
+    same(FormVariables.vision(text: "VA OD 20/40 OS 20/25\nIOP: OD 15 OS 16mmHg\nPlan: return 4 weeks"),
+         ["visionOD": "20/40", "visionOS": "20/25", "iopOD": "15", "iopOS": "16"], "eye pressures read from a line of the note")
+    same(FormVariables.vision(text: "iopOD: 14.5\niopOS:\nBlood pressure right arm 120 over 80"), ["iopOD": "14.5"],
+         "a pressure with no value is skipped, and blood pressure is not taken")
+    same(FormVariables.vision(note: [(name: "iopOD", value: "18"), (name: "IOP OS", value: "21")], names: [:]),
+         ["iopOD": "18", "iopOS": "21"], "flowsheet pressures found by name")
+    same(FormVariables.guess(field: "IOP OS"), "iopOS", "guess pressure left")
+
+    same(LetterWriter.examSentence(["visionOD": "20/40", "visionOS": "20/25", "iopOD": "15", "iopOS": "16 mmHg"]),
+         "The vision was 20/40 in the right eye and 20/25 in the left eye. The intraocular pressures were 15mmHg right eye and 16mmHg left eye.",
+         "the whole exam sentence")
+    same(LetterWriter.examSentence(["visionOD": "20/40", "visionOS": "20/25", "iopOD": "15", "iopOS": " "]),
+         "The vision was 20/40 in the right eye and 20/25 in the left eye. The intraocular pressure was 15mmHg right eye.",
+         "one pressure missing")
+    same(LetterWriter.examSentence(["visionOD": "20/40", "visionOS": "20/25"]),
+         "The vision was 20/40 in the right eye and 20/25 in the left eye.", "no pressures, no pressure sentence")
+    same(LetterWriter.examSentence(["pinholeOD": "20/30"]), "", "nothing found, no sentence")
+    do {
+        let ls = LetterSettings()
+        let dx = [Diagnosis(code: "H353211", name: "Wet AMD, right eye")]
+        let letter = LetterWriter.body(patientName: "Pat Example", visitDay: "2026-11-27", diagnoses: dx, plan: ["Eylea today"],
+                                       settings: ls, measured: ["visionOD": "20/40", "visionOS": "20/25"])
+        let at = { (s: String) in letter.range(of: s)?.lowerBound }
+        expect(at("The vision was") != nil && at("Diagnoses:") != nil && at("The vision was")! < at("Diagnoses:")!,
+               "the exam sentence comes before the diagnoses")
+        let sum = LetterWriter.body(patientName: "Pat Example", visitDay: "2026-11-27", diagnoses: dx, plan: ["Eylea today"],
+                                    settings: ls, measured: ["visionOD": "20/40", "visionOS": "20/25"], wording: false)
+        expect(sum.hasPrefix("The vision was"), "the summary starts with the exam, not the sentence to the doctor")
+        expect(sum.contains("Wet AMD, right eye") && sum.contains("Eylea today"), "the summary keeps the diagnoses and the plan")
+        let intro = ls.intro.replacingOccurrences(of: "{patient}", with: "Pat Example")
+            .replacingOccurrences(of: "{date}", with: Days.long("2026-11-27")).trimmingCharacters(in: .whitespacesAndNewlines)
+        expect(intro.isEmpty || (letter.contains(intro) && !sum.contains(intro)), "only the letter has the opening sentence")
+        let c = LetterWriter.summary(patientName: "Pat Example", dob: "1950-03-07", visitDay: "2026-11-27", body: sum,
+                                     settings: ls, today: Date())
+        same(c.title, "After Visit Summary", "summary title")
+        expect(c.recipient.isEmpty && c.salutation.isEmpty && c.closing.isEmpty, "a summary has no recipient, greeting or signature")
+        same(c.regarding, ["Pat Example", "Date of birth: 03/07/1950", "Date of visit: November 27, 2026"], "who and when")
+    }
+
+    same(ChartImages.terms(" OCT Mac, OCT RNFL ;; "), ["OCT Mac", "OCT RNFL"], "image names split")
+    let wanted = ChartImages.terms("OCT Mac, OCT RNFL")
+    expect(ChartImages.matches("OCT Macula OU", terms: wanted), "OCT Macula matches OCT Mac")
+    expect(ChartImages.matches("Mac OCT", terms: wanted) && ChartImages.matches("oct-rnfl_OU", terms: wanted), "any order, any punctuation")
+    expect(!ChartImages.matches("Octopus visual field", terms: wanted) && !ChartImages.matches("Fundus photo", terms: wanted)
+           && !ChartImages.matches("OCT", terms: wanted), "other documents are not taken")
+    let link = URL(string: "https://example.com/a.pdf")
+    let filed = [ChartDocument(id: 1, description: "OCT Mac", date: "2026-11-27", url: link),
+                 ChartDocument(id: 2, description: "OCT Mac", date: "2026-11-20", url: link),
+                 ChartDocument(id: 3, description: "Referral", date: "2026-11-27", url: link),
+                 ChartDocument(id: 4, description: "OCT RNFL", date: "2026-11-27", url: nil)]
+    same(ChartImages.pick(filed, day: "2026-11-27", terms: "OCT Mac, OCT RNFL").map { $0.id }, [1], "only that day's scans with a file")
+    expect(ChartDocument(["id": 9, "description": "x", "date": "2026-11-27", "document": "https://example.com/x", "archived": true]) == nil,
+           "an archived document is skipped")
+    same(ChartDocument(["id": 9, "description": " OCT Mac ", "date": "2026-11-27T10:00:00", "document": "http://example.com/x"])?.url, nil,
+         "a link that is not https is not used")
+    expect(DocumentCatalog.builtIn.first { $0.id == DocumentCatalog.visitSummary }.map { $0.offersChart && !$0.autoChart } == true,
+           "the summary can be saved to the chart but is not saved by itself")
+    expect(DocumentCatalog.builtIn.first { $0.id == DocumentCatalog.images }?.offersChart == false, "images are not saved to the chart again")
 
     let t = TemplateFile(label: "", file: "a.pdf", mapping: ["Name": "patient.fullName", "Fax": "choice.fax", "Mid": "patient.middle"])
     same(t.fieldValues(v), ["Name": "Pat Example", "Fax": "(714) 555-0123"], "form values, empty ones left out")
@@ -78,8 +138,8 @@ func documentChecks() {
     expect(back == s, "document settings round trip")
     expect((try? JSONDecoder().decode(DocSettings.self, from: Data("{}".utf8))) == DocSettings(), "empty settings load as defaults")
     same(DocumentCatalog.builtIn.map { $0.title }, ["Referrer Letter", "Referral Request", "DMV Form", "Work Excuse",
-         "Low Vision Referral", "Surgical Packet", "Handouts", "Drug Authorization"], "the buttons, in order")
-    same(DocumentCatalog.builtIn.filter { !$0.offersChart }.map { $0.id }, ["surgical-packet", "handouts"], "no Save to Chart for these")
+         "Low Vision Referral", "Surgical Packet", "Handouts", "Drug Authorization", "After Visit Summary", "Images"], "the buttons, in order")
+    same(DocumentCatalog.builtIn.filter { !$0.offersChart }.map { $0.id }, ["surgical-packet", "handouts", "images"], "no Save to Chart for these")
     same(DocumentCatalog.builtIn[3].fileName, "WorkExcuse.pdf", "plain file name")
 
     // The directory
