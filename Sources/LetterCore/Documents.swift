@@ -212,6 +212,11 @@ public enum FormVariables {
     public static let pressure = ["iopOD", "iopOS"]
     /// Everything read from the visit's Vital Flowsheet or note.
     public static let measured = vision + pressure
+    /// What is planned next, as written in the Vital Flowsheet: when, which eyes are dilated, and the
+    /// procedure pencilled in for each eye. Free text, so found only by name, never read out of a sentence.
+    public static let followUp = ["nextVisit", "nextDil", "nextProcOD", "nextProcOS"]
+    /// Every value looked up by name in the Vital Flowsheet or the note.
+    public static let named = measured + followUp
 
     public static let all: [FormVariable] = [
         FormVariable(key: "patient.fullName", label: "Patient: first and last name"),
@@ -248,6 +253,10 @@ public enum FormVariables {
         FormVariable(key: "pinholeOS", label: "Pinhole, left eye (pinholeOS)"),
         FormVariable(key: "iopOD", label: "Eye pressure, right eye (iopOD)"),
         FormVariable(key: "iopOS", label: "Eye pressure, left eye (iopOS)"),
+        FormVariable(key: "nextVisit", label: "Next appointment (nextVisit)"),
+        FormVariable(key: "nextDil", label: "Eyes dilated next time (nextDil)"),
+        FormVariable(key: "nextProcOD", label: "Next procedure, right eye (nextProcOD)"),
+        FormVariable(key: "nextProcOS", label: "Next procedure, left eye (nextProcOS)"),
         FormVariable(key: "choice.name", label: "The surgery center or insurer picked: name"),
         FormVariable(key: "choice.fax", label: "The surgery center or insurer picked: fax"),
         FormVariable(key: "choice.phone", label: "The surgery center or insurer picked: phone"),
@@ -274,7 +283,7 @@ public enum FormVariables {
             "choice.name": choice?.name ?? "", "choice.fax": choice.map { FaxNumber.pretty($0.fax) } ?? "",
             "choice.phone": choice?.phone ?? "",
         ]
-        for key in vision.keys where FormVariables.measured.contains(key) { v[key] = vision[key] }
+        for key in vision.keys where FormVariables.named.contains(key) { v[key] = vision[key] }
         return v
     }
 
@@ -327,7 +336,7 @@ public enum FormVariables {
     /// in the DrChrono note; case, spaces and punctuation are ignored.
     public static func vision(note: [(name: String, value: String)], names: [String: String]) -> [String: String] {
         var out: [String: String] = [:]
-        for key in measured {
+        for key in named {
             let wanted = nameKey(names[key] ?? key)
             guard !wanted.isEmpty else { continue }
             if let hit = note.first(where: { nameKey($0.name) == wanted && !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }) {

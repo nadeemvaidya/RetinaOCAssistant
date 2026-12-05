@@ -26,7 +26,7 @@ func documentChecks() {
     same(v["visionOD"], "20/40", "vision variable")
     expect(v["other"] == nil, "only known vision keys are taken")
     same(v["choice.fax"], "(714) 555-0123", "choice fax variable")
-    expect(Set(FormVariables.all.map { $0.key }).isSubset(of: Set(v.keys).union(FormVariables.measured)), "every listed variable has a value")
+    expect(Set(FormVariables.all.map { $0.key }).isSubset(of: Set(v.keys).union(FormVariables.named)), "every listed variable has a value")
 
     same(FormVariables.guess(field: "Patient Last Name"), "patient.last", "guess last name")
     same(FormVariables.guess(field: "DOB"), "patient.dob", "guess dob")
@@ -97,6 +97,34 @@ func documentChecks() {
         expect(c.recipient.isEmpty && c.salutation.isEmpty && c.closing.isEmpty, "a summary has no recipient, greeting or signature")
         same(c.regarding, ["Pat Example", "Date of birth: 03/07/1950", "Date of visit: November 27, 2026"], "who and when")
     }
+
+    let nextAll = ["nextVisit": "in 4 weeks.", "nextDil": "both", "nextProcOD": "Eylea", "nextProcOS": "Vabysmo"]
+    same(LetterWriter.nextSentence(nextAll, toPatient: true),
+         "Your next appointment will be in 4 weeks. You will be dilated in both eye(s). You are tentatively scheduled for Eylea right eye, Vabysmo left eye.",
+         "what comes next, to the patient")
+    same(LetterWriter.nextSentence(nextAll, toPatient: false),
+         "The patient's next appointment will be in 4 weeks. The patient is tentatively scheduled for Eylea right eye, Vabysmo left eye.",
+         "what comes next, to a doctor: no dilation")
+    same(LetterWriter.nextSentence(["nextVisit": "in 4 weeks", "nextProcOS": "Eylea", "nextProcOD": " "], toPatient: true),
+         "Your next appointment will be in 4 weeks. You are tentatively scheduled for Eylea left eye.", "one procedure and no dilation")
+    same(LetterWriter.nextSentence(["nextDil": "right"], toPatient: false), "", "nothing for a doctor, no sentence")
+    same(LetterWriter.nextSentence([:], toPatient: true), "", "nothing planned, no sentence")
+    do {
+        let ls = LetterSettings()
+        let letter = LetterWriter.body(patientName: "Pat Example", visitDay: "2026-11-27", diagnoses: [], plan: ["Eylea today"],
+                                       settings: ls, measured: nextAll)
+        let sum = LetterWriter.body(patientName: "Pat Example", visitDay: "2026-11-27", diagnoses: [], plan: ["Eylea today"],
+                                    settings: ls, measured: nextAll, wording: false)
+        expect(sum.hasSuffix("Eylea right eye, Vabysmo left eye."), "the summary ends with what comes next")
+        expect(letter.contains("The patient's next appointment") && !letter.contains("dilated"), "the letter says it to the doctor")
+        let plan = letter.range(of: "Eylea today")!.lowerBound, next = letter.range(of: "The patient's next")!.lowerBound
+        expect(plan < next, "what comes next follows the plan")
+        let closing = ls.closing.trimmingCharacters(in: .whitespacesAndNewlines)
+        expect(closing.isEmpty || letter.hasSuffix(closing), "the letter's closing sentence stays last")
+    }
+    same(FormVariables.vision(note: [(name: "nextVisit", value: "4 weeks"), (name: "Next Proc OD", value: "Eylea")], names: [:]),
+         ["nextVisit": "4 weeks", "nextProcOD": "Eylea"], "next-visit entries found by name")
+    same(FormVariables.vision(text: "nextVisit: 20/40 OD"), [:], "next-visit entries are never read out of a sentence")
 
     same(ChartImages.terms(" OCT Mac, OCT RNFL ;; "), ["OCT Mac", "OCT RNFL"], "image names split")
     let wanted = ChartImages.terms("OCT Mac, OCT RNFL")

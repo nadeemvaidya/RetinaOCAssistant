@@ -14,7 +14,8 @@ struct Draft {
     var patient: PatientInfo
     var doctorName: String
     var diagnoses: [Diagnosis]
-    /// The vision and eye pressures found for the visit (visionOD, visionOS, iopOD, iopOS).
+    /// What was found for the visit by name: vision and eye pressures, and what is planned next
+    /// (nextVisit, nextDil, nextProcOD, nextProcOS).
     var measured: [String: String] = [:]
     /// Every filled-in field of the note, each marked in or out of the letter.
     var items: [NoteItem]

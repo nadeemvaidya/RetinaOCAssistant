@@ -415,3 +415,9 @@ and … in the left eye. The intraocular pressures were …mmHg right eye and �
 visionOD, visionOS, iopOD and iopOS, read the same way as for the forms (Vital Flowsheet first). An eye with
 no value is left out; a sentence with no values is not written. The names to look for are in
 Settings > Documents.
+
+Both also say what comes next, from the flowsheet entries nextVisit, nextDil, nextProcOD and nextProcOS. The
+summary ends with "Your next appointment will be …. You will be dilated in … eye(s). You are tentatively
+scheduled for … right eye, … left eye." The letter says "The patient's next appointment will be …. The
+patient is tentatively scheduled for …" after the plan, with nothing about dilation. A blank entry is left
+out, and so is a sentence with nothing to say. These four are found by name only.

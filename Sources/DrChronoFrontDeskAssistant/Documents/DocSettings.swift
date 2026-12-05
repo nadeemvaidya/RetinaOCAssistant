@@ -214,8 +214,8 @@ struct DocumentsSettingsTab: View {
                 HStack { Text("Email text"); TextField("Text", text: $docs.settings.emailBody) }
                 note("Keep patient details out of the subject and the text.")
                 Divider()
-                Text("Names of the vision and eye pressure entries in DrChrono (Vital Flowsheet or note)")
-                ForEach(FormVariables.measured, id: \.self) { key in
+                Text("Names of the vision, eye pressure and next-visit entries in DrChrono (Vital Flowsheet or note)")
+                ForEach(FormVariables.named, id: \.self) { key in
                     HStack { Text(key).frame(width: 90, alignment: .leading); TextField(key, text: visionField(key)) }
                 }
                 note("Capitals, spaces and punctuation do not matter. When no entry has these names, the vision is read from the wording of the visit's note, for example \"VA OD 20/40 PH 20/30 OS 20/25\". Check the boxes on the form before it goes out.")

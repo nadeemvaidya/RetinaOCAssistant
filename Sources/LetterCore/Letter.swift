@@ -285,9 +285,36 @@ public enum LetterWriter {
             parts.append((["Plan:"] + rows).joined(separator: "\n"))
         }
 
+        let next = nextSentence(measured, toPatient: !wording)
+        if !next.isEmpty { parts.append(next) }
+
         let closing = settings.closing.trimmingCharacters(in: .whitespacesAndNewlines)
         if wording && !closing.isEmpty { parts.append(closing) }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// What comes next, from nextVisit, nextDil, nextProcOD and nextProcOS. To the patient: "Your next
+    /// appointment will be in 4 weeks. You will be dilated in both eye(s). You are tentatively scheduled for
+    /// Eylea right eye, Eylea left eye." To a doctor: "The patient's next appointment will be ... The
+    /// patient is tentatively scheduled for ..." with nothing about dilation. A value that is blank is
+    /// left out, and so is a sentence with nothing to say.
+    public static func nextSentence(_ values: [String: String], toPatient: Bool) -> String {
+        func value(_ key: String) -> String {
+            var v = (values[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            while let last = v.last, ".,;".contains(last) { v.removeLast() }
+            return v
+        }
+        var out: [String] = []
+        let visit = value("nextVisit")
+        if !visit.isEmpty { out.append("\(toPatient ? "Your" : "The patient's") next appointment will be \(visit).") }
+        let dilated = value("nextDil")
+        if toPatient && !dilated.isEmpty { out.append("You will be dilated in \(dilated) eye(s).") }
+        let procedures = [(value("nextProcOD"), "right eye"), (value("nextProcOS"), "left eye")]
+            .filter { !$0.0.isEmpty }.map { "\($0.0) \($0.1)" }
+        if !procedures.isEmpty {
+            out.append("\(toPatient ? "You are" : "The patient is") tentatively scheduled for \(procedures.joined(separator: ", ")).")
+        }
+        return out.joined(separator: " ")
     }
 
     /// "The vision was 20/40 in the right eye and 20/25 in the left eye. The intraocular pressures were
