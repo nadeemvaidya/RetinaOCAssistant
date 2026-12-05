@@ -46,6 +46,11 @@ struct EditablePDF: NSViewRepresentable {
 enum DocPDF {
     // MARK: Forms
 
+    /// Every word in a PDF, page after page. Empty for a scan.
+    static func text(of pdf: Data) -> String {
+        PDFDocument(data: pdf)?.string ?? ""
+    }
+
     /// The names of a PDF form's fillable fields, in page order, each once.
     static func fieldNames(of pdf: Data) -> [String] {
         guard let doc = PDFDocument(data: pdf) else { return [] }

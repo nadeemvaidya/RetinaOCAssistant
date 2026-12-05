@@ -316,6 +316,85 @@ public enum FormVariables {
         }
         return out
     }
+
+    /// The vision values written out in the note's own text, for when they are not kept in fields of
+    /// their own: "VA OD 20/40 PH 20/30 OS 20/25", "visionOD: 20/40", "Pinhole OS NI". The first value
+    /// found for each variable wins. `names` is the same variable -> name list as above.
+    public static func vision(text: String, names: [String: String] = [:]) -> [String: String] {
+        var joined: [String: (pinhole: Bool, right: Bool)] = [
+            "visionod": (false, true), "visionos": (false, false), "pinholeod": (true, true), "pinholeos": (true, false),
+            "vaod": (false, true), "vaos": (false, false), "phod": (true, true), "phos": (true, false),
+        ]
+        for key in vision {
+            let n = nameKey(names[key] ?? key)
+            if n.count >= 4 { joined[n] = (key.hasPrefix("pinhole"), key.hasSuffix("OD")) }
+        }
+        let visionWords: Set<String> = ["va", "vision", "acuity", "vasc", "vacc", "dva", "bcva", "ucva", "visionsc", "visioncc"]
+        let pinholeWords: Set<String> = ["ph", "pinhole", "pinholes"]
+        let quiet: Set<String> = ["eye", "sc", "cc", "the", "distance", "dist", "visual", "with", "without", "correction",
+                                  "uncorrected", "corrected", "is", "of", "at"]
+        let loose = CharacterSet(charactersIn: ",;:|()[]=\u{00A0}").union(.whitespacesAndNewlines)
+        let tokens = text.components(separatedBy: loose)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".-")) }.filter { !$0.isEmpty }
+
+        var out: [String: String] = [:]
+        var right: Bool? = nil          // which eye the next value belongs to
+        var pinhole = false             // ... and whether it is a pinhole value
+        var leading = false             // "Pinhole: OD .. OS .." - pinhole stays on for both eyes
+        var seen = false                // a vision or pinhole word came first, so a value here is an acuity
+        var gotVision = false           // the eye in hand already has its vision ("OD 20/40 PH 20/30")
+        var noise = 0
+        func reset() { right = nil; pinhole = false; leading = false; seen = false; gotVision = false; noise = 0 }
+
+        var i = 0
+        while i < tokens.count {
+            let raw = tokens[i]
+            let word = raw.lowercased().filter { $0.isLetter }
+            let plain = raw.lowercased() == word          // letters only
+            i += 1
+            if plain, let j = joined[word] {
+                right = j.right; pinhole = j.pinhole; leading = false; seen = true; gotVision = false; noise = 0
+            } else if plain, visionWords.contains(word) {
+                pinhole = false; leading = false; seen = true; noise = 0
+            } else if plain, pinholeWords.contains(word) {
+                leading = !(right != nil && gotVision)
+                pinhole = true; seen = true; noise = 0
+            } else if plain, ["od", "right"].contains(word) || ["os", "left"].contains(word) {
+                right = ["od", "right"].contains(word)
+                if !leading { pinhole = false }
+                gotVision = false; noise = 0
+            } else if plain, word == "ou" || word == "both" {
+                right = nil; noise = 0
+            } else if var value = acuity(raw) {
+                if ["CF", "HM"].contains(value), i < tokens.count, tokens[i].first.map({ $0.isNumber || $0 == "@" }) == true {
+                    value += " " + tokens[i]; i += 1
+                }
+                if seen, let r = right {
+                    let key = (pinhole ? "pinhole" : "vision") + (r ? "OD" : "OS")
+                    if out[key] == nil { out[key] = value }
+                    if !pinhole { gotVision = true }
+                }
+                noise = 0
+            } else if !(plain && quiet.contains(word)) {
+                noise += 1
+                if noise > 4 { reset() }
+            }
+        }
+        return out
+    }
+
+    /// "20/40", "20/25-2", "CF", "HM", "LP", "NLP", "NI" (no improvement) - or nil for anything else.
+    static func acuity(_ token: String) -> String? {
+        let t = token.trimmingCharacters(in: CharacterSet(charactersIn: ".,;"))
+        if ["CF", "HM", "LP", "NLP", "NI"].contains(t) { return t }
+        let parts = t.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == "20" else { return nil }
+        let digits = parts[1].prefix { $0.isNumber }
+        guard (2...3).contains(digits.count) else { return nil }
+        let rest = parts[1].dropFirst(digits.count)
+        guard rest.count <= 2, rest.allSatisfy({ "+-".contains($0) || $0.isNumber }) else { return nil }
+        return t
+    }
 }
 
 /// A PDF kept in Settings: a form to fill, or a handout.

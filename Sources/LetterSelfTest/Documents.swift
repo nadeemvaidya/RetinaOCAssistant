@@ -41,6 +41,23 @@ func documentChecks() {
                               names: ["visionOD": "visionod", "pinholeOS": "pinholeOS"]),
          ["visionOD": "20/25"], "vision fields found by name, empty ones skipped")
 
+    same(FormVariables.vision(text: "Exam\nVA: OD 20/40 PH 20/30, OS 20/25-2 PH NI\nIOP OD 15 OS 16"),
+         ["visionOD": "20/40", "pinholeOD": "20/30", "visionOS": "20/25-2", "pinholeOS": "NI"], "vision read from a line of the note")
+    same(FormVariables.vision(text: "visionOD: 20/50\nvisionOS: CF 3ft\npinholeOD: 20/40\npinholeOS:\nPlan: return 4 weeks"),
+         ["visionOD": "20/50", "visionOS": "CF 3ft", "pinholeOD": "20/40"], "vision read from named lines, an empty one skipped")
+    same(FormVariables.vision(text: "Pinhole: OD 20/30 OS 20/25. Visual acuity right eye 20/60, left eye HM."),
+         ["pinholeOD": "20/30", "pinholeOS": "20/25", "visionOD": "20/60", "visionOS": "HM"], "pinhole first, then vision in words")
+    same(FormVariables.vision(text: "Eylea OD today. Follow up in 20/40 days. Aim for 20/20."), [:], "no vision word, nothing taken")
+    same(FormVariables.vision(text: "VA today was discussed at length with the patient and family. OD 20/40"), [:],
+         "a value far from the vision word is not taken")
+    same(FormVariables.vision(text: "Dist VA sc 20/80 20/100", names: [:]), [:], "values with no eye are not guessed")
+    same(FormVariables.vision(text: "Acuity R: 20/30 Acuity L: 20/70", names: ["visionOD": "Acuity R", "visionOS": "Acuity L"]),
+         [:], "names split into two words are not matched in running text")
+    same(FormVariables.vision(text: "AcuityR 20/30 AcuityL 20/70", names: ["visionOD": "Acuity R", "visionOS": "Acuity L"]),
+         ["visionOD": "20/30", "visionOS": "20/70"], "the names from Settings are recognised")
+    same(FormVariables.vision(note: [(name: "visionOD", value: "20/40"), (name: "Weight", value: "150")], names: [:]),
+         ["visionOD": "20/40"], "flowsheet entries found by name")
+
     let t = TemplateFile(label: "", file: "a.pdf", mapping: ["Name": "patient.fullName", "Fax": "choice.fax", "Mid": "patient.middle"])
     same(t.fieldValues(v), ["Name": "Pat Example", "Fax": "(714) 555-0123"], "form values, empty ones left out")
     var s = DocSettings()

@@ -212,6 +212,27 @@ extension DrChrono {
             .compactMap { NoteValue($0) }
     }
 
+    /// The visit's Vital Flowsheet entries as name -> value pairs, and where the note's PDF is (locked notes).
+    /// The names come from /api/custom_vitals; when that list cannot be read the values come back unnamed
+    /// and are of no use, so the list is empty.
+    public func flowsheet(appointment: Int) async throws -> (vitals: [(name: String, value: String)], notePDF: URL?) {
+        let a = try await object("/api/appointments/\(appointment)", query: [("verbose", "true")])
+        let note = a["clinical_note"] as? [String: Any]
+        let pdf = URL(string: J.str(note?["pdf"]))
+        let entries = (a["custom_vitals"] as? [[String: Any]]) ?? []
+        let filled = entries.filter { !J.str($0["value"]).trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !filled.isEmpty else { return ([], pdf) }
+        var names: [Int: String] = [:]
+        if let types = try? await getAll("/api/custom_vitals", query: [("page_size", "250")]) {
+            for t in types { if let id = J.int(t["id"]) { names[id] = J.str(t["name"]) } }
+        }
+        let vitals = filled.compactMap { e -> (name: String, value: String)? in
+            guard let id = J.int(e["vital_type"]), let name = names[id], !name.isEmpty else { return nil }
+            return (name: name, value: J.str(e["value"]))
+        }
+        return (vitals, pdf?.scheme == "https" ? pdf : nil)
+    }
+
     public func fieldType(_ id: Int) async throws -> FieldInfo? {
         FieldInfo(try await object("/api/clinical_note_field_types/\(id)"))
     }

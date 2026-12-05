@@ -1,5 +1,8 @@
 import DrChronoKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import LetterCore
 import SwiftUI
 
@@ -164,7 +167,18 @@ final class DocumentsModel: ObservableObject {
         livePDF = nil
     }
 
-    /// Reads the patient's details (and, for forms that use them, the note's vision fields).
+    /// The words of the locked note's PDF. The link is DrChrono's own short-lived download address, so it is
+    /// fetched without the sign-in token.
+    private static func noteText(_ url: URL) async -> String? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let text = DocPDF.text(of: data)
+        return text.isEmpty ? nil : text
+    }
+
+    /// Reads the patient's details (and, for forms that use them, the vision values from the visit).
     func load() async {
         guard let wanted = target else { return }
         loading = true
@@ -175,18 +189,37 @@ final class DocumentsModel: ObservableObject {
             var found: [String: String] = [:]
             var problem = ""
             if wanted.type.usesVision {
+                // Looked for in turn: the Vital Flowsheet, note fields with those names, the wording of
+                // the note's fields, and last the locked note's own PDF.
+                func add(_ more: [String: String]) { for (k, v) in more where found[k] == nil { found[k] = v } }
+                var complete: Bool { FormVariables.vision.allSatisfy { found[$0] != nil } }
+                var failures: [String] = []
+                var notePDF: URL?
                 do {
-                    let values = try await letters.api.noteValues(appointment: wanted.appointment)
-                    let filled = values.filter { !$0.value.isEmpty }
-                    try await letters.catalog.resolve(filled.map { $0.fieldID }, api: letters.api)
-                    let named = filled.compactMap { v in letters.catalog.field(v.fieldID).map { (name: $0.name, value: v.value) } }
-                    found = FormVariables.vision(note: named, names: settings.visionFields)
-                    let missing = FormVariables.vision.filter { found[$0] == nil }
-                    if !missing.isEmpty {
-                        problem = "Not found in this visit's note: \(missing.joined(separator: ", ")). Those boxes are left empty."
-                    }
-                } catch {
-                    problem = "The note could not be read, so the vision boxes are left empty. " + session.describe(error)
+                    let sheet = try await letters.api.flowsheet(appointment: wanted.appointment)
+                    notePDF = sheet.notePDF
+                    add(FormVariables.vision(note: sheet.vitals, names: settings.visionFields))
+                } catch { failures.append(session.describe(error)) }
+                if !complete {
+                    do {
+                        let values = try await letters.api.noteValues(appointment: wanted.appointment)
+                        let filled = values.filter { !$0.value.isEmpty }
+                        try await letters.catalog.resolve(filled.map { $0.fieldID }, api: letters.api)
+                        let named = filled.compactMap { v in letters.catalog.field(v.fieldID).map { (name: $0.name, value: v.value) } }
+                        add(FormVariables.vision(note: named, names: settings.visionFields))
+                        if !complete {
+                            let text = named.map { $0.name + ": " + $0.value }.joined(separator: "\n")
+                            add(FormVariables.vision(text: text, names: settings.visionFields))
+                        }
+                    } catch { failures.append(session.describe(error)) }
+                }
+                if !complete, let url = notePDF, let text = await Self.noteText(url) {
+                    add(FormVariables.vision(text: text, names: settings.visionFields))
+                }
+                let missing = FormVariables.vision.filter { found[$0] == nil }
+                if !missing.isEmpty {
+                    problem = "Not found in this visit's note: \(missing.joined(separator: ", ")). Those boxes are left empty."
+                    if let first = failures.first { problem += " " + first }
                 }
             }
             let visit = try? await letters.api.visit(wanted.appointment)
