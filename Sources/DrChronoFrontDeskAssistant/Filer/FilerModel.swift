@@ -519,6 +519,50 @@ final class FilerModel: ObservableObject {
         refreshLists()
     }
 
+    /// Charts for a person to pick from: a name ("last, first" or "first last") or a date of birth.
+    func searchPatients(_ text: String) async -> (found: [PatientRecord], message: String) {
+        do {
+            let found = try await api.patients(search: text)
+            return (found, found.isEmpty ? "No patient matches. Try the last name alone, or the date of birth." : "")
+        } catch {
+            return ([], session.describe(error))
+        }
+    }
+
+    /// Files a document left in Not Filed in the chart a person picked, by running it through the usual
+    /// steps again with that choice. For a document naming several patients this settles one of them; the
+    /// others' parts are redacted in this patient's copy as usual.
+    func file(_ item: ReviewItem, to patient: PatientRecord) {
+        guard let sha = item.sha else { return }
+        pipeline.choose(sha: sha, block: item.block ?? 0, patient: patient)
+        append(.info, "A person chose patient \(patient.id) for a document in Not Filed; filing it now")
+        tryAgain(item)
+    }
+
+    /// Makes a new chart from a document left in Not Filed, because a person said to, and files it there.
+    func createChart(for item: ReviewItem) {
+        guard let sha = item.sha else { return }
+        pipeline.approveNewChart(sha: sha, block: item.block ?? 0)
+        append(.info, "A person asked for a new chart for a document in Not Filed; making it now")
+        tryAgain(item)
+    }
+
+    /// Not something for a chart (an advertisement, a cover sheet): it goes to the Not Filed folder and
+    /// off the list, and is not looked at again.
+    func notClinical(_ item: ReviewItem) {
+        let folders = Folders(root: root(fax: item.fromFax == true), sharedPath: cfg.sharedFolder)
+        let file = URL(fileURLWithPath: item.filePath)
+        if let place = folders.notFiled, file.deletingLastPathComponent().standardizedFileURL != place.standardizedFileURL,
+           FileManager.default.fileExists(atPath: file.path) {
+            Folders.move(file, to: place, as: item.originalName)
+        }
+        append(.info, "A document was marked as not a clinical document and left in Not Filed")
+        // Every entry for the same file goes with it.
+        for other in reviews where other.sha != nil && other.sha == item.sha && !other.resolved { store.setResolved(other.id, true) }
+        store.setResolved(item.id, true)
+        refreshLists()
+    }
+
     func copy(_ text: String) { session.copy(text) }
 
     func resolve(_ item: ReviewItem) {

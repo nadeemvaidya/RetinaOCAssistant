@@ -70,8 +70,16 @@ public protocol SecretStore: Sendable {
 
 #if canImport(Security)
 /// The Mac Keychain. Client secrets and sign-in tokens are kept here and nowhere else.
+///
+/// Everything is kept in ONE Keychain item and read once each time the app starts. macOS asks for the
+/// Keychain password for every item an app reads after the app has been rebuilt, so with one item it
+/// asks once, where a separate item for each secret meant a dozen prompts.
 public final class KeychainStore: SecretStore, @unchecked Sendable {
     private let service: String
+    private let lock = NSLock()
+    /// The secrets, once read. nil until the first use.
+    private var cache: [String: String]?
+    private static let vault = "all-secrets"
 
     public init(service: String = "DrChronoFrontDeskAssistant") { self.service = service }
 
@@ -81,21 +89,17 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
          kSecAttrAccount as String: key]
     }
 
-    public func get(_ key: String) -> String? {
+    private func read(_ key: String) -> (value: Data?, status: OSStatus) {
         var q = base(key)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return (status == errSecSuccess ? out as? Data : nil, status)
     }
 
     @discardableResult
-    public func set(_ key: String, _ value: String?) -> Bool {
-        guard let value = value, let data = value.data(using: .utf8) else {
-            let s = SecItemDelete(base(key) as CFDictionary)
-            return s == errSecSuccess || s == errSecItemNotFound
-        }
+    private func write(_ key: String, _ data: Data) -> Bool {
         // Update in place when the item exists, so there is never a moment with no value stored.
         let update = SecItemUpdate(base(key) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if update == errSecSuccess { return true }
@@ -103,6 +107,55 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
         var add = base(key)
         add[kSecValueData as String] = data
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// The names of the separate items earlier builds kept, so they can be gathered into the one item.
+    private func oldAccounts() -> [String] {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let rows = out as? [[String: Any]] else { return [] }
+        return rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0 != Self.vault }
+    }
+
+    /// Reads the one item. The first time after an update from an earlier build, the separate items are
+    /// read (macOS asks for each, that once) and gathered into it. Must be called with the lock held.
+    private func load() -> [String: String] {
+        if let c = cache { return c }
+        let found = read(Self.vault)
+        if let data = found.value, let all = try? JSONDecoder().decode([String: String].self, from: data) {
+            cache = all
+            return all
+        }
+        // Refused or unreadable: use nothing this time, and do not write over what is stored.
+        guard found.status == errSecItemNotFound else { return [:] }
+        var all: [String: String] = [:]
+        for account in oldAccounts() {
+            if let data = read(account).value, let text = String(data: data, encoding: .utf8) { all[account] = text }
+        }
+        cache = all
+        if !all.isEmpty, let data = try? JSONEncoder().encode(all) { write(Self.vault, data) }
+        return all
+    }
+
+    public func get(_ key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return load()[key]
+    }
+
+    @discardableResult
+    public func set(_ key: String, _ value: String?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var all = load()
+        // When the Keychain could not be read just now, nothing is saved: writing would wipe what is there.
+        guard cache != nil else { return false }
+        if all[key] == value { return true }
+        all[key] = value
+        guard let data = try? JSONEncoder().encode(all), write(Self.vault, data) else { return false }
+        cache = all
+        return true
     }
 }
 #endif

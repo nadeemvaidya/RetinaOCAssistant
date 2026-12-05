@@ -14,8 +14,8 @@ One app in place of three: **Copay Predictor**, **Referral Letters** and **Chart
 | Part | How it was checked |
 |---|---|
 | Estimating rules and history file reader | Compiled with Swift 5.10 on Linux; 20 unit tests pass |
-| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (202 checks, including the visit documents: form variables, the referral directory, the short letters) |
-| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (129 checks) |
+| Letter wording, recipients, NPI parsing, fax address, sent log | Compiled on Linux; `LetterSelfTest` passes (218 checks, including the visit documents: form variables, the referral directory, the short letters) |
+| Document reading rules (EOBs, prior authorizations, cards, surgery-center matching) | Compiled on Linux; `FilerSelfTest` passes (136 checks) |
 | The shared sign-in, the three DrChrono clients, Gmail client | Compiled on Linux; never run against the real services |
 | App logic (schedule, letters, referrers, folder watching, first-launch copy of the old apps' files) | Type-checked on Linux against stand-ins for the Mac-only pieces; the first-launch copy was run against a made-up folder |
 | Screens | Type-checked on Linux against a loose stand-in for SwiftUI, which checks that they use the app's own code correctly but not Apple's exact rules |
@@ -109,7 +109,7 @@ is clicked. Email and fax ask first.
 | **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are read from the visit's note. |
 | **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | |
 | **Low Vision Referral** | The low vision form from Settings with the patient's details filled in | Finish it by hand and scan it into the fax folder: list the low vision clinic there (Settings > Chart Filer) with "Filed as" set to `Low Vision Referral`, and the scan is faxed to it and filed. |
-| **Surgical Packet** | The picked surgery center's packet with the patient's details filled in | No Save to Chart. |
+| **Surgical Packet** | Every form of the picked surgery center, filled in and put one after another | Each center has its own forms, added under its entry in Settings > Documents. No Save to Chart. |
 | **Handouts** | The handouts ticked, joined into one PDF | No Save to Chart. |
 | **Drug Authorization** | The authorization form with the patient's details and the picked insurance company | A form labelled with an insurer's name is used for that insurer; the unlabelled one for the rest. |
 
@@ -120,12 +120,18 @@ Anyone else keeps their own letters with no title ("Sam Lee, NP"). An office's n
 **After a Referrer Letter is faxed**, a copy is saved to the chart as "Referrer Letter (faxed)" with a last
 page recording when it was faxed and to whom. Test faxes are not saved.
 
+**Finding a doctor** (Referrer Letter and Referral Request): one search box takes a name in either order, or
+an NPI, followed by a city, a ZIP or a specialty ("nadeem vaidya irvine ophthalmologist"); a specialty
+filter appears when the results differ. The state box can be cleared to search everywhere. A doctor typed
+in by hand can be given a specialty, an address and a phone number as well as a fax number.
+
 **The Referrer Letter** is kept to one page where it can be: the type shrinks a step at a time until it
 fits. Diagnoses are listed by name, without ICD-10 codes, two to a row. The list is tidied as in the coding
 cleanup app: a right-eye and left-eye pair becomes one bilateral line, a one-eye line is dropped when the
 bilateral one is listed, and for macular degeneration only the most severe stage for each eye is kept (wet
-ranks above every dry stage). In the letter window, the arrows beside the ticked note fields set the order
-they are written in; the order is remembered.
+ranks above every dry stage). In the letter window, drag the ticked note fields (or use the arrows)
+into the order they are written in. The ticks and the order are remembered by the field's name, so they hold
+for every patient; fields with nothing in them are not listed.
 
 **Settings > Documents** holds everything these use:
 
@@ -159,6 +165,14 @@ Good to know:
   `Sources/LetterCore/Documents.swift` and, if it is not a plain form, a case for it in
   `Documents/DocViews.swift`.
 
+## Keychain prompts after a rebuild
+
+macOS asks for the Keychain password whenever a rebuilt app reads a secret it stored earlier, once for each
+item. The app now keeps all of its sign-in details in **one** Keychain item and reads it once per launch, so
+a rebuild asks once or twice, not a dozen times. The first launch after this change still asks for each of
+the old items, that one time, while it gathers them. If a prompt is refused, the app starts without the
+sign-in details and leaves what is stored untouched; quit and open it again to be asked once more.
+
 ## Square payments
 
 Off until it is turned on in Settings > Payments, on **one Mac only**. The app then reads the payments
@@ -176,7 +190,8 @@ Everything else waits in the **Payments** window (a toolbar button with the numb
 Square, a name that fits nobody or several patients, a patient with no visit that day, or a payment of the
 same amount already entered for that patient that day. There a person picks the patient (from that day's
 schedule or by name) and what it pays for: the day's visit, an earlier visit with a balance, or the
-patient's account with no visit. **Not a Patient Payment** sets one aside.
+patient's account with no visit. **Not a Patient Payment** sets one aside; an **Undo** bar appears at once
+(Command-Z), and **Bring Back** in the lower list does the same later.
 
 Good to know:
 
@@ -242,31 +257,25 @@ Only its sign-in and its settings screen moved (to the Settings window).
    redacted copy cannot be made, or DrChrono refuses the upload. In a multi-patient PDF the patients
    that were identified are still filed, and the original goes to Not Filed for the rest.
 
-### New patients
+### Settling a document by hand
 
-A referral often names someone who has no chart yet. When a document in the watched folder (or the fax
-folder) gives a patient's **name, date of birth and sex**, and no patient in DrChrono has that name, the app:
+A document the app could not place waits on the **Not Filed** tab. Beside Open PDF there are now:
 
-1. **makes the chart** (name, date of birth, sex, and the patient's phone and email when the document
-   labels them as the patient's);
-2. **files the PDF** in the new chart;
-3. **creates a task** for the Front Office group to contact the patient to schedule;
-4. **emails the patient** that they were referred for retina care and can call (949) 732-0201 or visit
-   RetinaOC.com/appointment. The email does not name the patient.
+* **Save to a Chart…**: search by last name, "last, first" or date of birth, pick the patient, and the
+  document is filed there through the usual steps (label, task, fax). For a document naming several
+  patients, each unplaced patient has its own line; every chart gets its own copy with the other patients'
+  parts blacked out, as before. A document the app could not read any patient blocks from goes to one
+  chart only: it cannot black out what it cannot locate.
+* **Create a New Chart**: offered when the document gives the name, date of birth and sex of someone with no
+  chart. **A chart is never made by itself.** Creating it files the document there, creates a task for the
+  Front Office group to contact the patient, and emails the patient how to book when the document shows an
+  email address that is clearly theirs (the email can be turned off in Settings > Chart Filer). Possible
+  duplicates (same date of birth and a similar name, or the same name born within five years) are named
+  in the line, so the existing chart can be picked instead.
+* **Not a Clinical Document**: moves it to the Not Filed folder and takes it off the list.
 
-Limits, on purpose:
-
-* **Possible duplicate: no chart.** The document goes to Not Filed, naming the chart it may belong to, when
-  * a patient with the same date of birth has a similar first or last name (a spelling a letter or two
-    off, a changed surname), or
-  * a patient with the same name was born within five years of the date on the document (a mistyped date).
-* **Same name, born more than five years apart**: a different person, so the chart is made.
-* The email goes only to an address the document labels as the patient's, or to the single address in the
-  document when it is not on a line about the sending office.
-* EOBs, prior authorizations, insurance cards and documents naming several patients never make a chart.
-* In **test mode** no chart is made; the log says one would have been.
-* Both parts can be turned off, and the email reworded, in Settings > Chart Filer > New patients. A new
-  chart belongs to the doctor set in Settings > Sign-In.
+A choice is carried out at once and is not remembered if the app is quit before it finishes. In test mode
+no chart is made and nothing is filed outside the test patient.
 
 ### The fax folder (surgery centers)
 

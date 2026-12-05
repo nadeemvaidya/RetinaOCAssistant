@@ -328,9 +328,12 @@ public struct TemplateFile: Codable, Identifiable, Equatable, Sendable {
     public var file = ""
     /// Form field name -> variable key. A field that is not listed is left empty.
     public var mapping: [String: String] = [:]
+    /// The entry of the picker's list (a surgery center, an insurer) this form belongs to; nil = every
+    /// entry that has no forms of its own.
+    public var choiceID: UUID?
 
-    public init(label: String, file: String, mapping: [String: String] = [:]) {
-        self.label = label; self.file = file; self.mapping = mapping
+    public init(label: String, file: String, mapping: [String: String] = [:], choiceID: UUID? = nil) {
+        self.label = label; self.file = file; self.mapping = mapping; self.choiceID = choiceID
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -338,6 +341,7 @@ public struct TemplateFile: Codable, Identifiable, Equatable, Sendable {
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         file = try c.decodeIfPresent(String.self, forKey: .file) ?? ""
         mapping = try c.decodeIfPresent([String: String].self, forKey: .mapping) ?? [:]
+        choiceID = try c.decodeIfPresent(UUID.self, forKey: .choiceID)
     }
 
     /// What to put in each field of this form.
@@ -412,11 +416,29 @@ public struct DocSettings: Codable, Equatable, Sendable {
         return DocumentCatalog.builtIn + customTypes.filter { !taken.contains($0.id) && !$0.title.isEmpty }
     }
 
-    /// The form to fill for a kind: the one labelled with the picked choice, else the unlabelled one, else the first.
-    public func template(for type: String, choice: FormChoice?) -> TemplateFile? {
+    /// The entry of a kind's picker list a form belongs to: the one it was added under, or (for a form
+    /// added before forms were grouped) the one whose name it was labelled with. nil = no entry.
+    public func owner(of form: TemplateFile, type: String) -> FormChoice? {
+        let list = choices[type] ?? []
+        if let id = form.choiceID { return list.first { $0.id == id } }
+        let label = nameKey(form.label)
+        return label.isEmpty ? nil : list.first { !$0.name.isEmpty && nameKey($0.name) == label }
+    }
+
+    /// The forms to fill for a kind, in order. With a picked choice (a surgery center, an insurer): every
+    /// form that belongs to it; when it has none of its own, the forms that belong to no choice. Without a
+    /// picker: the forms that belong to no choice.
+    public func forms(for type: String, choice: FormChoice?) -> [TemplateFile] {
         let list = templates[type] ?? []
-        if let c = choice, !c.name.isEmpty, let own = list.first(where: { nameKey($0.label) == nameKey(c.name) }) { return own }
-        return list.first { $0.label.trimmingCharacters(in: .whitespaces).isEmpty } ?? list.first
+        let general = list.filter { owner(of: $0, type: type) == nil && $0.choiceID == nil }
+        guard let c = choice else { return general }
+        let own = list.filter { owner(of: $0, type: type)?.id == c.id }
+        return own.isEmpty ? general : own
+    }
+
+    /// The first of `forms(for:choice:)`.
+    public func template(for type: String, choice: FormChoice?) -> TemplateFile? {
+        forms(for: type, choice: choice).first ?? (templates[type] ?? []).first
     }
 
     public static func load(from url: URL) -> DocSettings {

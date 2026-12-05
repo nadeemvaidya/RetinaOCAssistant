@@ -144,12 +144,21 @@ public struct ReviewItem: Codable, Identifiable, Equatable {
     public var unfiled: Bool?
     /// true when it came from the fax folder
     public var fromFax: Bool?
+    /// Which patient on the document this is about (0 = the first, or the whole document), when a person
+    /// can settle it by choosing the chart. nil for anything else (a failed upload, a fax not sent).
+    public var block: Int?
+    /// true when the document gives enough (name, date of birth, sex) to make a new chart, if a person says so.
+    public var canCreate: Bool?
+    /// The patient as printed on the document, to show beside the choice.
+    public var who: String?
 
     public init(filePath: String, originalName: String, kind: String, reason: String, patientID: Int?, taskID: Int?,
-                sha: String? = nil, unfiled: Bool = true, fromFax: Bool = false) {
+                sha: String? = nil, unfiled: Bool = true, fromFax: Bool = false,
+                block: Int? = nil, canCreate: Bool = false, who: String? = nil) {
         self.filePath = filePath; self.originalName = originalName; self.kind = kind
         self.reason = reason; self.patientID = patientID; self.taskID = taskID
         self.sha = sha; self.unfiled = unfiled; self.fromFax = fromFax
+        self.block = block; self.canCreate = canCreate ? true : nil; self.who = who
     }
 }
 

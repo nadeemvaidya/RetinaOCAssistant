@@ -128,6 +128,11 @@ struct AddRecipientSheet: View {
     @State private var typedFax = ""
     /// Set once a new contact was added: the sheet then shows its card.
     @State private var added: Contact?
+    @State private var queryText = ""
+    @State private var specialty = ""
+    @State private var typedSpecialty = ""
+    @State private var typedAddress = ""
+    @State private var typedPhone = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -185,30 +190,38 @@ struct AddRecipientSheet: View {
     }
 
     private var lookupView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let specialties = NPIRegistry.specialties(in: results)
+        let shown = specialty.isEmpty ? results : results.filter { $0.specialty == specialty }
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField(query.organization ? "Organization name" : "Last name, or a ten-digit NPI", text: $query.last)
+                TextField(query.organization ? "Organization name, then city or anything else on its listing"
+                                             : "Name, then city or specialty: nadeem vaidya irvine ophthalmologist", text: $queryText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { runLookup() }
-                if !query.organization {
-                    TextField("First name", text: $query.first)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 130)
-                        .onSubmit { runLookup() }
-                }
                 TextField("State", text: $query.state)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 54)
+                    .help("Two letters. Leave it empty to search every state.")
                     .onSubmit { runLookup() }
                 Button("Search") { runLookup() }
                     .disabled(searching)
             }
-            Toggle("Search organizations instead of people", isOn: $query.organization)
-            Text("Searches the public NPI registry (CMS). Only what you type here is sent; nothing about the patient.")
-                .font(.caption).foregroundColor(.secondary)
+            HStack {
+                Toggle("Search organizations instead of people", isOn: $query.organization)
+                Spacer()
+                if specialties.count > 1 {
+                    Picker("Specialty", selection: $specialty) {
+                        Text("All specialties (\(results.count))").tag("")
+                        ForEach(specialties, id: \.self) { s in Text(s).tag(s) }
+                    }
+                    .frame(width: 300)
+                }
+            }
+            Text("Type the name in either order, or a ten-digit NPI, followed by a city, a ZIP or a specialty to narrow it down. Searches the public NPI registry (CMS). Only what you type here is sent; nothing about the patient.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             if searching { ProgressView().controlSize(.small) }
             if !message.isEmpty { Text(message).foregroundColor(.orange) }
-            List(results) { contact in
+            List(shown) { contact in
                 row(contact, isNew: true)
             }
         }
@@ -218,14 +231,26 @@ struct AddRecipientSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Name as it should appear on the letter, e.g. Jane Smith, MD", text: $typedName)
                 .textFieldStyle(.roundedBorder)
-            TextField("Fax number", text: $typedFax)
+            TextField("Specialty (optional)", text: $typedSpecialty)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
+            TextField("Address (optional): street, city, state and ZIP", text: $typedAddress)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                TextField("Fax number", text: $typedFax)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+                TextField("Phone number (optional)", text: $typedPhone)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+            }
             if !typedFax.isEmpty && FaxNumber.ten(typedFax) == nil {
                 Text("A fax number needs ten digits.").font(.caption).foregroundColor(.orange)
             }
-            Button("Add Referrer") {
-                var contact = Contact(name: typedName, fax: FaxNumber.pretty(typedFax))
+            Button(onPick == nil ? "Add Referrer" : "Use This Doctor") {
+                var contact = Contact(name: typedName.trimmingCharacters(in: .whitespaces), fax: FaxNumber.pretty(typedFax))
+                contact.specialty = typedSpecialty.trimmingCharacters(in: .whitespaces)
+                contact.address = typedAddress.trimmingCharacters(in: .whitespaces)
+                contact.phone = FaxNumber.ten(typedPhone) == nil ? typedPhone.trimmingCharacters(in: .whitespaces) : FaxNumber.pretty(typedPhone)
                 contact.needsEntry = true
                 add(contact, isNew: true)
             }
@@ -259,8 +284,9 @@ struct AddRecipientSheet: View {
         message = ""
         let q = query
         Task {
-            let answer = await model.lookup(q)
+            let answer = await model.lookup(text: queryText, state: q.state, organization: q.organization)
             results = answer.results
+            specialty = ""
             message = answer.message
             searching = false
             let state = q.state.trimmingCharacters(in: .whitespaces).uppercased()

@@ -104,6 +104,7 @@ struct ActivityView: View {
 
 struct ReviewView: View {
     @EnvironmentObject var model: FilerModel
+    @State private var choosing: ReviewItem?
 
     private static let day: DateFormatter = {
         let f = DateFormatter()
@@ -142,14 +143,111 @@ struct ReviewView: View {
                         if item.unfiled != false { Button("Try again") { model.tryAgain(item) } }
                         Button("Done") { model.resolve(item) }
                     }
+                    if item.unfiled != false && item.block != nil && item.sha != nil {
+                        HStack {
+                            if let who = item.who { Text("On the document: \(who)").font(.caption).foregroundColor(.secondary) }
+                            Spacer()
+                            Button("Save to a Chart…") { choosing = item }
+                                .buttonStyle(.borderedProminent)
+                                .help("Search for the patient and file this document in their chart")
+                            if item.canCreate == true {
+                                Button("Create a New Chart") { model.createChart(for: item) }
+                                    .help("Makes a chart from the name, date of birth and sex on the document, files it there, and creates the task to contact the patient")
+                            }
+                            Button("Not a Clinical Document") { model.notClinical(item) }
+                                .help("Moves it to the Not Filed folder and takes it off this list")
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             }
+        }
+        .sheet(item: $choosing) { item in
+            ChartPickSheet(item: item) { choosing = nil }.environmentObject(model)
         }
     }
 }
 
 // MARK: - Prior authorizations
+
+/// A person finds the chart a document belongs in.
+struct ChartPickSheet: View {
+    @EnvironmentObject var model: FilerModel
+    let item: ReviewItem
+    let onDone: () -> Void
+
+    @State private var search = ""
+    @State private var found: [PatientRecord] = []
+    @State private var message = ""
+    @State private var searching = false
+    @State private var picked: PatientRecord?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Save to a chart").font(.title3.weight(.semibold))
+            Text(item.originalName).font(.callout)
+            if let who = item.who { Text("On the document: \(who)").font(.callout).foregroundColor(.secondary) }
+            HStack {
+                TextField("Last name, \"last, first\", or a date of birth", text: $search).onSubmit { run() }
+                Button("Search") { run() }.disabled(searching)
+                Button("Open PDF") { model.open(item.filePath) }
+            }
+            if searching { ProgressView().controlSize(.small) }
+            if !message.isEmpty { Text(message).font(.caption).foregroundColor(.orange) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(found, id: \.id) { p in
+                        Button { picked = p } label: {
+                            HStack {
+                                Text("\(p.last), \(p.first)").fontWeight(picked?.id == p.id ? .bold : .regular)
+                                Text(p.dob.isEmpty ? "" : "born \(p.dob)").foregroundColor(.secondary)
+                                Spacer()
+                                Text("ID \(String(p.id))").font(.caption).foregroundColor(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Text(item.reason.hasPrefix("patient ")
+                 ? "This document names more than one patient. This choice is for the one shown above; each of the others has its own line in the list. Every chart gets its own copy with the other patients' parts blacked out, as usual."
+                 : "The whole document is filed in the chart you pick, with the usual label and task.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { onDone() }.keyboardShortcut(.cancelAction)
+                Button(picked.map { "Save to \($0.first) \($0.last)'s Chart" } ?? "Save to Chart") {
+                    if let p = picked { model.file(item, to: p) }
+                    onDone()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(picked == nil)
+            }
+        }
+        .padding(16)
+        .frame(width: 620, height: 520)
+        .onAppear {
+            // Start from the name printed on the document, when there is one.
+            if let who = item.who, let name = who.components(separatedBy: ", born").first, !name.isEmpty {
+                let words = name.split(separator: " ").map(String.init)
+                if let last = words.last { search = words.count > 1 ? "\(last), \(words[0])" : last }
+            }
+        }
+    }
+
+    private func run() {
+        guard !searching else { return }
+        searching = true
+        picked = nil
+        Task {
+            let answer = await model.searchPatients(search)
+            found = answer.found
+            message = answer.message
+            searching = false
+        }
+    }
+}
 
 struct CopyRow: View {
     @EnvironmentObject var model: FilerModel

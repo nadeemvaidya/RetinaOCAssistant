@@ -74,32 +74,65 @@ struct DocumentsSettingsTab: View {
         }
     }
 
+    private func addForm(_ type: String, choice: UUID?) {
+        if let url = DocPDF.chooseFile(), var t = docs.newTemplate(from: url, label: url.deletingPathExtension().lastPathComponent) {
+            t.choiceID = choice
+            templates(type).wrappedValue.append(t)
+        }
+    }
+
+    /// The forms that belong to one entry of a picker's list (nil = to no entry).
+    private func forms(_ type: String, choice: FormChoice?) -> [Binding<TemplateFile>] {
+        let all = templates(type)
+        return all.wrappedValue.indices.compactMap { i in
+            let form = all.wrappedValue[i]
+            let owner = docs.settings.owner(of: form, type: type)
+            let mine = choice == nil ? (owner == nil && form.choiceID == nil) : owner?.id == choice?.id
+            return mine ? all[i] : nil
+        }
+    }
+
+    private func formRows(_ type: DocumentType, choice: FormChoice?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(forms(type.id, choice: choice), id: \.wrappedValue.id) { t in
+                TemplateRow(template: t,
+                            onFields: { mapping = MappingTarget(id: t.wrappedValue.id, type: type.id) },
+                            onRemove: { templates(type.id).wrappedValue.removeAll { $0.id == t.wrappedValue.id } })
+            }
+        }
+    }
+
     private func formBox(_ type: DocumentType) -> some View {
         GroupBox(type.title) {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(templates(type.id)) { t in
-                    TemplateRow(template: t, choiceLabel: type.choiceLabel,
-                                onFields: { mapping = MappingTarget(id: t.wrappedValue.id, type: type.id) },
-                                onRemove: { templates(type.id).wrappedValue.removeAll { $0.id == t.wrappedValue.id } })
-                }
-                Button(templates(type.id).wrappedValue.isEmpty ? "Add the PDF Form…" : "Add Another PDF Form…") {
-                    if let url = DocPDF.chooseFile(), let t = docs.newTemplate(from: url, label: "") {
-                        templates(type.id).wrappedValue.append(t)
-                    }
-                }
-                if !type.choiceLabel.isEmpty {
-                    Divider()
-                    Text("\(type.choiceLabel) list").font(.callout.weight(.semibold))
-                    ForEach(choices(type.id)) { c in
-                        ChoiceRow(choice: c, onRemove: { choices(type.id).wrappedValue.removeAll { $0.id == c.wrappedValue.id } })
-                    }
-                    Button("Add") { choices(type.id).wrappedValue.append(FormChoice()) }
-                    note("These are what the picker offers, each with how its form is sent: by fax or by email. A form labelled with one of these names is used for it; the unlabelled form is used for the rest.")
-                } else {
+                if type.choiceLabel.isEmpty {
+                    formRows(type, choice: nil)
+                    Button(templates(type.id).wrappedValue.isEmpty ? "Add the PDF Form…" : "Add Another PDF Form…") { addForm(type.id, choice: nil) }
                     Divider()
                     Text("Send the finished form to").font(.callout.weight(.semibold))
                     ChoiceRow(choice: destination(type.id), onRemove: nil)
                     note("Optional. With a name and a fax number or an email address here, the finished form gets a Fax or Email button for this place. The form must be a fillable PDF; Fields… shows which of the patient's details goes in each box.")
+                } else {
+                    note("Add each \(type.choiceLabel.lowercased()), then the forms that belong to it. Picking it under a visit fills all of its forms and puts them one after another, in this order.")
+                    ForEach(choices(type.id)) { c in
+                        GroupBox {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ChoiceRow(choice: c, onRemove: {
+                                    let id = c.wrappedValue.id
+                                    templates(type.id).wrappedValue.removeAll { $0.choiceID == id }
+                                    choices(type.id).wrappedValue.removeAll { $0.id == id }
+                                })
+                                formRows(type, choice: c.wrappedValue)
+                                Button("Add a PDF Form for This \(type.choiceLabel)…") { addForm(type.id, choice: c.wrappedValue.id) }
+                            }
+                            .padding(4)
+                        }
+                    }
+                    Button("Add a \(type.choiceLabel)") { choices(type.id).wrappedValue.append(FormChoice()) }
+                    Divider()
+                    Text("Forms for any \(type.choiceLabel.lowercased()) that has none of its own").font(.callout.weight(.semibold))
+                    formRows(type, choice: nil)
+                    Button("Add a PDF Form…") { addForm(type.id, choice: nil) }
                 }
             }
             .padding(6)
@@ -192,17 +225,13 @@ struct DocumentsSettingsTab: View {
 /// One PDF form in a kind's list.
 struct TemplateRow: View {
     @Binding var template: TemplateFile
-    let choiceLabel: String
     let onFields: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
         HStack {
-            if choiceLabel.isEmpty {
-                Text("Form added")
-            } else {
-                TextField("\(choiceLabel) this form is for (blank = all others)", text: $template.label)
-            }
+            Image(systemName: "doc")
+            TextField("Name of this form", text: $template.label)
             Text("\(template.mapping.count) fields filled").font(.caption).foregroundColor(.secondary)
             Button("Fields…") { onFields() }
             Button("Remove") { onRemove() }

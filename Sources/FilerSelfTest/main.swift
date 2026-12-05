@@ -354,6 +354,20 @@ do {
     expect(Config().createNewPatients && Config().emailNewPatients, "new patient: on by default")
 }
 
+do {
+    func q(_ text: String) -> String { (PatientSearch.query(text) ?? []).map { "\($0.0)=\($0.1)" }.joined(separator: "&") }
+    expect(q("Doe, Jane") == "last_name=Doe&first_name=Jane", "chart search: last, first")
+    expect(q("jane doe") == "last_name=doe&first_name=jane", "chart search: first last")
+    expect(q("Doe") == "last_name=Doe", "chart search: last name alone")
+    expect(q("3/7/1950") == "date_of_birth=1950-03-07", "chart search: date of birth")
+    expect(PatientSearch.query(" ") == nil, "chart search: nothing typed")
+    let old = try? JSONDecoder().decode(ReviewItem.self, from: Data(#"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","date":0,"filePath":"/a.pdf","originalName":"a.pdf","kind":"Document","reason":"x","resolved":false}"#.utf8))
+    expect(old != nil && old?.block == nil && old?.canCreate == nil, "a Not Filed entry saved before the chart picker still loads")
+    let item = ReviewItem(filePath: "/a.pdf", originalName: "a.pdf", kind: "Document", reason: "x", patientID: nil, taskID: nil,
+                          sha: "abc", block: 1, canCreate: true, who: "Jane Doe, born 1950-03-07")
+    expect(item.block == 1 && item.canCreate == true && item.who == "Jane Doe, born 1950-03-07", "a Not Filed entry a person can settle")
+}
+
 expect(Rx.badPatterns.isEmpty, "every search pattern compiled (bad: \(Rx.badPatterns))")
 
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")

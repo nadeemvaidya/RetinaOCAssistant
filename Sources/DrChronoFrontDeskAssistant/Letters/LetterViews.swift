@@ -294,7 +294,7 @@ struct LetterSheet: View {
         return GroupBox {
             DisclosureGroup(isExpanded: $fieldsOpen) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Tick the fields that belong in letters, and use the arrows to put them in the order they should read. Both are remembered for every patient.")
+                    Text("Tick the fields that belong in letters, and drag them (or use the arrows) into the order they should read. Both are remembered for every patient. Fields with nothing in them are not shown.")
                         .font(.caption).foregroundColor(.secondary)
                     if d.edited {
                         Text("You have typed in this letter, so ticking a field will not change it. Use \"Rewrite From the Note\" to apply the ticks.")
@@ -302,6 +302,8 @@ struct LetterSheet: View {
                     }
                     ForEach(d.items) { item in
                         HStack(alignment: .top) {
+                            Image(systemName: "line.3.horizontal").foregroundColor(.secondary)
+                                .help("Drag to move this field")
                             Toggle(isOn: Binding(get: { item.included }, set: { model.setField(item.id, included: $0) })) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(item.template.isEmpty ? item.name : "\(item.template) › \(item.name)")
@@ -316,6 +318,13 @@ struct LetterSheet: View {
                                 Button { model.moveField(item.id, up: false) } label: { Image(systemName: "arrow.down") }
                                     .buttonStyle(.borderless).help("Move this later in the letter")
                             }
+                        }
+                        .contentShape(Rectangle())
+                        .draggable(String(item.id))
+                        .dropDestination(for: String.self) { dropped, _ in
+                            guard let id = dropped.first.flatMap({ Int($0) }) else { return false }
+                            model.moveField(id, before: item.id)
+                            return true
                         }
                     }
                 }

@@ -41,14 +41,20 @@ func documentChecks() {
                               names: ["visionOD": "visionod", "pinholeOS": "pinholeOS"]),
          ["visionOD": "20/25"], "vision fields found by name, empty ones skipped")
 
-    var t = TemplateFile(label: "", file: "a.pdf", mapping: ["Name": "patient.fullName", "Fax": "choice.fax", "Mid": "patient.middle"])
+    let t = TemplateFile(label: "", file: "a.pdf", mapping: ["Name": "patient.fullName", "Fax": "choice.fax", "Mid": "patient.middle"])
     same(t.fieldValues(v), ["Name": "Pat Example", "Fax": "(714) 555-0123"], "form values, empty ones left out")
     var s = DocSettings()
-    t.label = "Center A"
-    s.templates["x"] = [TemplateFile(label: "", file: "all.pdf"), t]
-    same(s.template(for: "x", choice: FormChoice(name: "center a"))?.file, "a.pdf", "a choice's own form")
-    same(s.template(for: "x", choice: FormChoice(name: "Center B"))?.file, "all.pdf", "the unlabelled form for the rest")
-    expect(s.template(for: "y", choice: nil) == nil, "no form added")
+    let centerA = FormChoice(name: "Center A"), centerB = FormChoice(name: "Center B"), centerC = FormChoice(name: "Center C")
+    s.choices["x"] = [centerA, centerB, centerC]
+    s.templates["x"] = [TemplateFile(label: "Consent", file: "all.pdf"),
+                        TemplateFile(label: "Intake", file: "a1.pdf", choiceID: centerA.id),
+                        TemplateFile(label: "History", file: "a2.pdf", choiceID: centerA.id),
+                        TemplateFile(label: "center b", file: "b-old.pdf")]
+    same(s.forms(for: "x", choice: centerA).map { $0.file }, ["a1.pdf", "a2.pdf"], "a surgery center's own forms, all of them, in order")
+    same(s.forms(for: "x", choice: centerB).map { $0.file }, ["b-old.pdf"], "a form labelled with a center's name before grouping still belongs to it")
+    same(s.forms(for: "x", choice: centerC).map { $0.file }, ["all.pdf"], "a center with no forms of its own gets the general ones")
+    same(s.template(for: "x", choice: centerA)?.file, "a1.pdf", "the first form")
+    expect(s.forms(for: "y", choice: nil).isEmpty, "no form added")
     s.customTypes = [DocumentType(id: "custom-1", title: "School Note", icon: "doc", style: .pdfForm)]
     same(s.types.count, DocumentCatalog.builtIn.count + 1, "a kind added in Settings gets a button")
     let back = (try? JSONEncoder().encode(s)).flatMap { try? JSONDecoder().decode(DocSettings.self, from: $0) }
@@ -158,6 +164,36 @@ func documentChecks() {
     expect(recordText.contains("faxed on December 1, 2026 at 4:21 PM to:"), "fax record: when")
     expect(recordText.contains("\u{2022} Jane Smith MD, fax (714) 555-0002") && recordText.contains("\u{2022} Recipient, fax (949) 555-0003"), "fax record: to whom")
     expect(record.signer.isEmpty && record.signOff.isEmpty, "fax record: not signed")
+
+    // One search box for the NPI registry
+    let plans = NPIRegistry.plans(text: "Nadeem Vaidya, Irvine ophthalmologist", state: "CA", organization: false)
+    same(plans.map { "\($0.query.first)/\($0.query.last)" }, ["nadeem/vaidya", "vaidya/nadeem", "/nadeem", "/vaidya"], "search: the name is tried in either order")
+    same(plans[0].rest, ["irvine", "ophthalmologist"], "search: the other words narrow the results")
+    same(plans[3].rest, ["nadeem", "irvine", "ophthalmologist"], "search: a last name alone keeps every other word")
+    same(NPIRegistry.plans(text: "1234567890", state: "CA", organization: false).map { $0.query.last + "|" + $0.query.state }, ["1234567890|"], "search: an NPI, in any state")
+    same(NPIRegistry.plans(text: "hoag eye irvine", state: "CA", organization: true).first?.rest, ["eye", "irvine"], "search: an organization")
+    expect(NPIRegistry.plans(text: "  ", state: "CA", organization: false).isEmpty, "search: nothing typed")
+    var eye = Contact(name: "Nadeem Vaidya, MD", fax: ""); eye.specialty = "Ophthalmology"; eye.address = "1 Main St, Irvine, CA 92618"
+    var heart = Contact(name: "Nadeem Vaidya, MD", fax: ""); heart.specialty = "Cardiovascular Disease"; heart.address = "2 Oak St, Fresno, CA 93701"
+    same(NPIRegistry.narrow([eye, heart], by: ["irvine", "ophthalmologist"]).count, 1, "search: city and specialty pick the right one")
+    same(NPIRegistry.narrow([eye, heart], by: ["cardiologist"]).count, 0, "search: a word that fits nobody")
+    same(NPIRegistry.narrow([eye, heart], by: ["92618"]).first?.specialty, "Ophthalmology", "search: a ZIP")
+    same(NPIRegistry.specialties(in: [eye, heart, heart]), ["Cardiovascular Disease", "Ophthalmology"], "search: specialties to filter by")
+
+    // Note fields remembered by name, across patients
+    var byName = FieldRules()
+    byName.set(101, included: false, template: "Exam", name: "IOP")
+    expect(!byName.includes(fieldID: 999, fieldName: "iop", templateName: "EXAM"), "a field unticked on one note stays unticked under another number")
+    byName.set(102, included: true, template: "Exam", name: "Fundus")
+    expect(byName.includes(fieldID: 555, fieldName: "Fundus", templateName: "Exam"), "and a ticked one stays ticked")
+    let one = [NoteItem(id: 1, template: "Plan", name: "Plan", text: "A", included: true),
+               NoteItem(id: 2, template: "Exam", name: "Fundus", text: "B", included: true),
+               NoteItem(id: 3, template: "Plan", name: "Follow up", text: "C", included: true)]
+    same(byName.move(3, before: 1, in: one).map { $0.id }, [3, 1, 2], "a field dragged before another")
+    let other = [NoteItem(id: 71, template: "Plan", name: "Plan", text: "A", included: true),
+                 NoteItem(id: 72, template: "Exam", name: "Fundus", text: "B", included: true),
+                 NoteItem(id: 73, template: "Plan", name: "Follow up", text: "C", included: true)]
+    same(byName.sorted(other).map { $0.id }, [73, 71, 72], "the order holds on another patient's note, whose fields are numbered differently")
 
     // Email
     same(Outbound.emailAddress(" pat@example.com "), "pat@example.com", "email accepted")

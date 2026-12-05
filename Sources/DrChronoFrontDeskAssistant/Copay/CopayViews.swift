@@ -112,13 +112,25 @@ struct ContentView: View {
         }
     }
 
+    private func shiftDay(_ days: Int) {
+        if let moved = Calendar.current.date(byAdding: .day, value: days, to: store.date) { store.date = moved }
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             if session.signedIn {
+                // The arrows always move one day, whichever part of the date was last clicked.
+                Button { shiftDay(-1) } label: { Image(systemName: "chevron.left") }
+                    .help("The day before")
                 DatePicker("Date", selection: $store.date, displayedComponents: .date)
+                    .datePickerStyle(.field)
                     .labelsHidden()
-                    .help("Schedule date")
+                    .help("Schedule date. Use the arrows beside it to move a day at a time.")
+                Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
+                    .help("The day after")
+                Button("Today") { store.date = Date() }
+                    .help("Back to today's schedule")
                 Menu {
                     Button("Upload History File…") { chooseHistoryFile() }
                     Divider()

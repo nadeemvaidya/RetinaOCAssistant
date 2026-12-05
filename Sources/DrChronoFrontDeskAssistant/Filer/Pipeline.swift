@@ -137,6 +137,9 @@ private final class Job {
     var followUps: [FollowUp] = []
     /// Parts for which nothing was uploaded. Any entry here keeps the file in the watched folder.
     var failures: [(kind: String, reason: String, patient: Int?)] = []
+    /// For a failure a person can settle by choosing the chart (by its place in `failures`): which patient
+    /// on the document it is, how the document names them, and whether a new chart could be made.
+    var choosable: [Int: (block: Int, who: String, canCreate: Bool)] = [:]
     /// Filed, but a person still has to look.
     var attention: [(src: URL, kind: String, reason: String, patient: Int?)] = []
     /// Local filing is done last, after every DrChrono call has succeeded.
@@ -310,8 +313,10 @@ final class Pipeline {
             return finish(job)
         }
         let text = pdf.lines.map { $0.text }.joined(separator: "\n")
-        guard !pdf.lines.isEmpty else {
+        // A PDF nothing can be read from is still filed when a person has said whose it is.
+        guard !pdf.lines.isEmpty || manual[job.sha]?.patients[0] != nil else {
             fail(job, kind: .general, "no text could be read from the PDF, even with OCR")
+            job.choosable[job.failures.count - 1] = (0, "", false)
             if isFax { notFaxed(job, "no text could be read from the PDF, so the surgery center is unknown") }
             return finish(job)
         }
@@ -326,13 +331,21 @@ final class Pipeline {
         var resolutions: [Resolution] = []
         var eob: ParsedEOB?
 
+        // What a person chose for this file in the Not Filed list, when they did.
+        let chosen = manual[job.sha]
         if blocks.isEmpty {
             // Nothing labelled "Patient:" - look for a date of birth and a matching name anywhere in the text.
-            let r = try await resolver.resolveByScan(text: text)
+            let r: Resolution
+            if let picked = chosen?.patients[0] {
+                r = .confident(picked, "chosen by a person")
+            } else {
+                r = try await resolver.resolveByScan(text: text)
+            }
             guard case .confident(let p, _) = r else {
                 var why = "the patient could not be identified"
                 if case .doubtful(let w, _) = r { why = w }
                 fail(job, kind: kind, why)
+                job.choosable[job.failures.count - 1] = (0, "", false)
                 return finish(job)
             }
             blocks = [PatientBlock(candidate: PatientCandidate(last: p.last, first: p.first), ranges: [0..<pdf.lines.count])]
@@ -341,6 +354,10 @@ final class Pipeline {
         } else {
             if kind == .eob { eob = EOBParser.parse(lines: pdf.lines, blocks: blocks) }
             for (i, b) in blocks.enumerated() {
+                if let picked = chosen?.patients[i] {
+                    resolutions.append(.confident(picked, "chosen by a person"))
+                    continue
+                }
                 let claim = eob?.claims.first { $0.blockIndex == i }
                 resolutions.append(try await resolver.resolve(b.candidate,
                                                               serviceDates: claim?.serviceDates ?? [],
@@ -365,6 +382,8 @@ final class Pipeline {
             var known: (patient: PatientRecord, basis: String)?
             var fresh: NewChart?
             var duplicateOf: [PatientRecord] = []
+            // Enough on the document to make a chart, if a person says to (never by itself).
+            var offer: NewPatientDetails?
             if case .confident(let p, let how) = resolutions[i] {
                 known = (p, how)
                 // A chart this app made for this very file, whose filing was cut short before the task:
@@ -375,9 +394,11 @@ final class Pipeline {
                 }
             } else if kind == .general && !multi && job.cfg.createNewPatients {
                 do {
-                    let answer = try await newChart(job, candidate: b.candidate, text: text)
+                    let answer = try await newChart(job, candidate: b.candidate, text: text,
+                                                    approved: chosen?.create.contains(i) == true)
                     fresh = answer.chart
                     duplicateOf = answer.duplicateOf
+                    offer = answer.offer
                 } catch {
                     if Self.isTransient(error) { throw error }
                     log(.error, "File \(job.ref): a new chart could not be created - \(Self.say(error))")
@@ -392,7 +413,14 @@ final class Pipeline {
                     why = "this may be patient \(duplicateOf.map { String($0.id) }.joined(separator: " or ")) under another spelling or with a mistyped date of birth, so no new chart was made"
                     likely = duplicateOf.count == 1 ? duplicateOf[0] : nil
                 }
+                if let d = offer {
+                    why = "this may be a new patient (\(d.first) \(d.last), born \(d.dob.iso), \(d.sex)). Create a chart, or choose the existing chart it belongs to"
+                        + (duplicateOf.isEmpty ? "" : ". It may be patient \(duplicateOf.map { String($0.id) }.joined(separator: " or ")) under another spelling or with a mistyped date of birth")
+                }
                 fail(job, kind: kind, who + why, patient: likely?.id)
+                let printed = [b.candidate.first, b.candidate.last].filter { !$0.isEmpty }.joined(separator: " ")
+                    + (b.candidate.dob.map { ", born \($0.iso)" } ?? "")
+                job.choosable[job.failures.count - 1] = (i, printed, offer != nil)
                 continue
             }
             let patient = hit.patient
@@ -442,6 +470,30 @@ final class Pipeline {
         return finish(job)
     }
 
+    // MARK: what a person chose
+
+    /// A person's decisions for one file, by which patient on the document they are about (0 = the first,
+    /// or the whole document when it names nobody).
+    struct Manual {
+        var patients: [Int: PatientRecord] = [:]
+        var create: Set<Int> = []
+    }
+
+    /// By the file's fingerprint. Kept while the app runs; the file is then processed again with these.
+    private var manual: [String: Manual] = [:]
+
+    /// File this patient's part of the document in the chart a person picked.
+    func choose(sha: String, block: Int, patient: PatientRecord) {
+        manual[sha, default: Manual()].patients[block] = patient
+        manual[sha]?.create.remove(block)
+    }
+
+    /// Make a new chart for this patient on the document: a person has said to.
+    func approveNewChart(sha: String, block: Int) {
+        manual[sha, default: Manual()].create.insert(block)
+        manual[sha]?.patients[block] = nil
+    }
+
     // MARK: new patients
 
     /// A chart the app has just made, and what is known about the person.
@@ -455,40 +507,43 @@ final class Pipeline {
     /// Makes a chart for the patient named on a document that gives a name, a date of birth and the sex,
     /// when nobody in DrChrono could be that person. When somebody could, no chart is made and they are
     /// returned as `duplicateOf`, so the document goes to Not Filed for a person to decide.
-    private func newChart(_ job: Job, candidate: PatientCandidate, text: String) async throws
-        -> (chart: NewChart?, duplicateOf: [PatientRecord]) {
-        guard let d = NewPatientFinder.details(candidate: candidate, text: text) else { return (nil, []) }
+    private func newChart(_ job: Job, candidate: PatientCandidate, text: String, approved: Bool) async throws
+        -> (chart: NewChart?, duplicateOf: [PatientRecord], offer: NewPatientDetails?) {
+        guard let d = NewPatientFinder.details(candidate: candidate, text: text) else { return (nil, [], nil) }
         // Looked up again here. A patient with this very name born within five years of the date on the
         // document may be the same person with a mistyped date; one born further away is someone else.
         let named = try await api.patients(last: candidate.last, first: candidate.first)
             .filter { Resolver.nameMatches($0, candidate) }
         let sameDay = try await api.patients(dob: d.dob.iso)
         // Already in DrChrono under this name and date: nothing to make.
-        guard !sameDay.contains(where: { Resolver.nameMatches($0, candidate) }) else { return (nil, []) }
+        guard !sameDay.contains(where: { Resolver.nameMatches($0, candidate) }) else { return (nil, [], nil) }
         var doubts = DuplicateCheck.sameNameTooClose(d, named: named)
         for r in DuplicateCheck.possible(d, sameDOB: sameDay) where !doubts.contains(r) { doubts.append(r) }
-        guard doubts.isEmpty else {
-            log(.review, "File \(job.ref): no new chart - possible duplicate of patient \(doubts.map { String($0.id) }.joined(separator: ", "))")
-            return (nil, doubts)
+        // A chart is never made by itself. The document waits in Not Filed, where a person either says to
+        // create the chart or picks the existing one; possible duplicates are named there.
+        guard approved else {
+            log(.review, "File \(job.ref): may be a new patient - waiting for a person to create the chart or choose one"
+                + (doubts.isEmpty ? "" : " (possible duplicate of patient \(doubts.map { String($0.id) }.joined(separator: ", ")))"))
+            return (nil, doubts, d)
         }
         let lookalikes: [PatientRecord] = []
 
         if job.cfg.testMode {
             job.simulated = true
             log(.simulated, "TEST MODE - File \(job.ref): would create a new patient chart")
-            return (nil, [])
+            return (nil, [], nil)
         }
         var doctor = job.cfg.doctorID
         if doctor == nil { doctor = try await api.firstDoctorID() }
         guard let owner = doctor else {
             log(.error, "File \(job.ref): no doctor is set for new charts (Settings > Sign-In), so none was created")
-            return (nil, [])
+            return (nil, [], nil)
         }
         let made = try await api.createPatient(d, doctor: owner)
         store.markDone("\(job.sha)|newpatient", String(made.id))
         log(.ok, "File \(job.ref): new chart created, patient \(made.id)"
             + (lookalikes.isEmpty ? "" : " - POSSIBLE DUPLICATE of patient \(lookalikes.map { String($0.id) }.joined(separator: ", "))"))
-        return (NewChart(patient: made, details: d, lookalikes: lookalikes), [])
+        return (NewChart(patient: made, details: d, lookalikes: lookalikes), [], nil)
     }
 
     /// After the document is in the new chart: the email to the patient (when it is safe to send one),
@@ -956,9 +1011,12 @@ final class Pipeline {
             if let d = dest { finalPlace[job.staged] = d }
         }
         let filePlace = finalPlace[job.staged] ?? job.staged
-        for f in job.failures {
+        for (n, f) in job.failures.enumerated() {
+            let choice = job.choosable[n]
             store.add(ReviewItem(filePath: filePlace.path, originalName: job.originalName, kind: f.kind, reason: f.reason,
-                                 patientID: f.patient, taskID: nil, sha: job.sha, unfiled: true, fromFax: job.isFax))
+                                 patientID: f.patient, taskID: nil, sha: job.sha, unfiled: true, fromFax: job.isFax,
+                                 block: choice?.block, canCreate: choice?.canCreate ?? false,
+                                 who: (choice?.who.isEmpty ?? true) ? nil : choice?.who))
         }
         for a in job.attention {
             store.add(ReviewItem(filePath: (finalPlace[a.src] ?? a.src).path, originalName: job.originalName, kind: a.kind,

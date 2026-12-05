@@ -169,3 +169,33 @@ public enum WelcomeEmail {
         return Data((head + Data(text.utf8).base64EncodedString(options: options) + "\r\n").utf8)
     }
 }
+
+// MARK: - Finding a chart by hand
+
+public enum PatientSearch {
+    /// What to ask DrChrono for, from what a person typed: a date of birth, "last, first", "first last",
+    /// or a last name alone. nil when there is nothing to search for.
+    public static func query(_ text: String) -> [(String, String)]? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count >= 2 else { return nil }
+        if t.contains(where: { $0.isNumber }), let dob = Dates.parse(t) { return [("date_of_birth", dob.iso)] }
+        if let comma = t.firstIndex(of: ",") {
+            let last = t[..<comma].trimmingCharacters(in: .whitespaces)
+            let first = t[t.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+            guard !last.isEmpty else { return nil }
+            return first.isEmpty ? [("last_name", last)] : [("last_name", last), ("first_name", first)]
+        }
+        let words = t.split(separator: " ").map(String.init)
+        guard let last = words.last else { return nil }
+        return words.count == 1 ? [("last_name", last)] : [("last_name", last), ("first_name", words[0])]
+    }
+}
+
+extension DrChrono {
+    /// Charts for a person to pick from. See `PatientSearch.query` for what can be typed.
+    public func patients(search text: String) async throws -> [PatientRecord] {
+        guard let query = PatientSearch.query(text) else { return [] }
+        return try await getAll("/api/patients", query: query, maxPages: 2).compactMap { PatientRecord($0) }
+            .sorted { ($0.last + $0.first).lowercased() < ($1.last + $1.first).lowercased() }
+    }
+}

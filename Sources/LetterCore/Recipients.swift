@@ -262,7 +262,7 @@ public enum NPIRegistry {
 
     public static func url(_ q: Query) -> URL? {
         var c = URLComponents(string: "https://npiregistry.cms.hhs.gov/api/")
-        var items = [URLQueryItem(name: "version", value: "2.1"), URLQueryItem(name: "limit", value: "50")]
+        var items = [URLQueryItem(name: "version", value: "2.1"), URLQueryItem(name: "limit", value: "200")]
         let last = q.last.trimmingCharacters(in: .whitespaces)
         let first = q.first.trimmingCharacters(in: .whitespaces)
         let state = q.state.trimmingCharacters(in: .whitespaces).uppercased()
@@ -342,6 +342,72 @@ public enum NPIRegistry {
         }
         // Stable: rows with a usable fax number first, otherwise the registry's order.
         return out.filter { $0.faxIsUsable } + out.filter { !$0.faxIsUsable }
+    }
+
+    // MARK: One search box
+
+    /// The words of a search, lowercased: "Nadeem Vaidya, Irvine ophthalmologist" -> nadeem, vaidya, irvine, ophthalmologist.
+    public static func words(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "-") })
+            .map(String.init).filter { !$0.isEmpty }
+    }
+
+    /// The registry can only be asked for a name, so a typed search is tried as several name searches, most
+    /// likely first; the words not used for the name (a city, a specialty) then narrow what comes back.
+    public static func plans(text: String, state: String, organization: Bool) -> [(query: Query, rest: [String])] {
+        let w = words(text)
+        guard let first = w.first else { return [] }
+        func query(last: String, first: String = "") -> Query {
+            var q = Query()
+            q.last = last; q.first = first; q.state = state; q.organization = organization
+            return q
+        }
+        if let number = w.first(where: { $0.count == 10 && $0.allSatisfy { $0.isNumber } }) {
+            var q = query(last: number)
+            q.state = ""
+            return [(q, [])]
+        }
+        if organization || w.count == 1 { return [(query(last: first), Array(w.dropFirst()))] }
+        let second = w[1], others = Array(w.dropFirst(2))
+        return [(query(last: second, first: first), others),            // "jane smith ..."
+                (query(last: first, first: second), others),            // "smith jane ..."
+                (query(last: first), Array(w.dropFirst())),             // "smith irvine ..."
+                (query(last: second), [first] + others)]                // "dr smith ..."
+            .filter { $0.query.last.count >= 2 }
+    }
+
+    /// Whether a word of the search fits a contact: it, or its stem ("ophthalmologist" fits "Ophthalmology"),
+    /// appears in the name, the specialty or the address.
+    static func fits(_ word: String, _ c: Contact) -> Bool {
+        let hay = [c.name, c.specialty, c.address].joined(separator: " ").lowercased()
+        if hay.contains(word) { return true }
+        guard word.count >= 6 else { return false }
+        return hay.contains(String(word.prefix(max(5, word.count - 3))))
+    }
+
+    /// The contacts that fit every remaining word of the search.
+    public static func narrow(_ found: [Contact], by rest: [String]) -> [Contact] {
+        found.filter { c in rest.allSatisfy { fits($0, c) } }
+    }
+
+    /// A search typed into one box: a name in either order, an NPI, and any of a city, a ZIP or a specialty.
+    public static func search(text: String, state: String, organization: Bool) async throws -> [Contact] {
+        let tries = plans(text: text, state: state, organization: organization)
+        guard !tries.isEmpty else {
+            throw DCError.unexpected("Type a name: at least two letters of the last name, or a ten-digit NPI.")
+        }
+        for plan in tries {
+            let found = narrow((try? await search(plan.query)) ?? [], by: plan.rest)
+            if !found.isEmpty { return found }
+        }
+        return []
+    }
+
+    /// The specialties among some results, most common first, for a filter.
+    public static func specialties(in found: [Contact]) -> [String] {
+        var count: [String: Int] = [:]
+        for c in found where !c.specialty.isEmpty { count[c.specialty, default: 0] += 1 }
+        return count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { $0.key }
     }
 
     public static func search(_ q: Query) async throws -> [Contact] {

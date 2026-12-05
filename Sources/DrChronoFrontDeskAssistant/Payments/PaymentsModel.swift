@@ -64,6 +64,8 @@ final class PaymentsModel: ObservableObject {
     @Published var syncing = false
     @Published var status = ""
     @Published var hasToken: Bool
+    /// The payment most recently set aside, so that one click brings it back.
+    @Published var lastSetAside: PaymentEntry?
 
     let session: Session
     private let api: DrchronoAPI
@@ -369,11 +371,21 @@ final class PaymentsModel: ObservableObject {
 
     /// Sets a payment aside: it is not a patient payment, or it was already entered by hand.
     func dismiss(_ id: String) {
+        guard let before = entries.first(where: { $0.id == id }) else { return }
         update(id) { $0.state = .dismissed; $0.reason = "set aside by hand" }
+        lastSetAside = before
+    }
+
+    /// Puts the payment just set aside back exactly as it was. Nothing was sent to DrChrono in between.
+    func undoSetAside() {
+        guard let before = lastSetAside else { return }
+        update(before.id) { if $0.state == .dismissed { $0 = before } }
+        lastSetAside = nil
     }
 
     /// Brings a payment that was set aside back to the list.
     func restore(_ id: String) {
         update(id) { if $0.state == .dismissed { $0.state = .verify; $0.reason = "brought back" } }
+        if lastSetAside?.id == id { lastSetAside = nil }
     }
 }

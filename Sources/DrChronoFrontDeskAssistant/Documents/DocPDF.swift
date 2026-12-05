@@ -130,6 +130,19 @@ enum DocPDF {
         return drawn.count > 200 ? drawn : document.dataRepresentation()
     }
 
+    /// Several forms one after another with their boxes still fillable, for showing on screen. (What leaves
+    /// the app is redrawn as a plain PDF afterwards.) Empty data when none could be opened.
+    static func joinEditable(_ pdfs: [Data]) -> Data {
+        let out = PDFDocument()
+        for data in pdfs {
+            guard let doc = PDFDocument(data: data) else { continue }
+            for i in 0..<doc.pageCount {
+                if let page = doc.page(at: i), let copy = page.copy() as? PDFPage { out.insert(copy, at: out.pageCount) }
+            }
+        }
+        return out.pageCount == 0 ? Data() : (out.dataRepresentation() ?? Data())
+    }
+
     /// Several PDFs one after another, in the same plain form. Empty data when none could be opened.
     static func join(_ pdfs: [Data]) -> Data {
         redraw(pdfs)

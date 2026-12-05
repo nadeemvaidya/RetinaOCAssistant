@@ -18,8 +18,16 @@ public struct FieldRules: Codable, Equatable, Sendable {
     /// Field IDs in the order they are written in a letter. A field not listed keeps the note's own order,
     /// after the listed ones.
     public var order: [Int] = []
+    /// The same three choices by the field's name (template and field), so that a choice made on one
+    /// patient's note holds on another's even when DrChrono numbers the field differently there.
+    public var includeNames: [String] = []
+    public var excludeNames: [String] = []
+    public var orderNames: [String] = []
 
     public init() {}
+
+    /// A field's name as the choices are remembered under.
+    public static func key(template: String, name: String) -> String { nameKey(template) + "|" + nameKey(name) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,15 +35,24 @@ public struct FieldRules: Codable, Equatable, Sendable {
         exclude = try c.decodeIfPresent([Int].self, forKey: .exclude) ?? []
         keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? ["plan"]
         order = try c.decodeIfPresent([Int].self, forKey: .order) ?? []
+        includeNames = try c.decodeIfPresent([String].self, forKey: .includeNames) ?? []
+        excludeNames = try c.decodeIfPresent([String].self, forKey: .excludeNames) ?? []
+        orderNames = try c.decodeIfPresent([String].self, forKey: .orderNames) ?? []
     }
 
     /// The fields as they should be listed: those with a saved place first, in that order; the rest as they came.
     public func sorted(_ items: [NoteItem]) -> [NoteItem] {
-        guard !order.isEmpty else { return items }
-        var place: [Int: Int] = [:]
-        for (i, id) in order.enumerated() where place[id] == nil { place[id] = i }
+        guard !order.isEmpty || !orderNames.isEmpty else { return items }
+        // By name first (it holds across patients); a field known only by its number keeps that place.
+        var byName: [String: Int] = [:]
+        for (i, k) in orderNames.enumerated() where byName[k] == nil { byName[k] = i }
+        var byID: [Int: Int] = [:]
+        for (i, id) in order.enumerated() where byID[id] == nil { byID[id] = i }
+        func place(_ item: NoteItem) -> Int {
+            byName[FieldRules.key(template: item.template, name: item.name)] ?? (orderNames.isEmpty ? byID[item.id] : nil) ?? Int.max
+        }
         return items.enumerated().sorted { a, b in
-            let pa = place[a.element.id] ?? Int.max, pb = place[b.element.id] ?? Int.max
+            let pa = place(a.element), pb = place(b.element)
             return pa != pb ? pa < pb : a.offset < b.offset
         }.map { $0.element }
     }
@@ -51,22 +68,47 @@ public struct FieldRules: Codable, Equatable, Sendable {
         guard j >= 0, j < list.count else { return items }
         let moved = list.remove(at: i)
         list.insert(moved, at: j)
+        remember(list)
+        return list
+    }
+
+    /// Puts a field just before another one (dragging it there), and remembers the new order.
+    public mutating func move(_ fieldID: Int, before target: Int, in items: [NoteItem]) -> [NoteItem] {
+        var list = items
+        guard fieldID != target, let i = list.firstIndex(where: { $0.id == fieldID }) else { return items }
+        let moved = list.remove(at: i)
+        guard let j = list.firstIndex(where: { $0.id == target }) else { return items }
+        list.insert(moved, at: j)
+        remember(list)
+        return list
+    }
+
+    private mutating func remember(_ list: [NoteItem]) {
         let ids = list.map { $0.id }
         order = ids + order.filter { !ids.contains($0) }
-        return list
+        let names = list.map { FieldRules.key(template: $0.template, name: $0.name) }
+        orderNames = names + orderNames.filter { !names.contains($0) }
     }
 
     public func includes(fieldID: Int, fieldName: String, templateName: String) -> Bool {
         if include.contains(fieldID) { return true }
         if exclude.contains(fieldID) { return false }
+        let key = FieldRules.key(template: templateName, name: fieldName)
+        if includeNames.contains(key) { return true }
+        if excludeNames.contains(key) { return false }
         let hay = nameKey(fieldName) + " " + nameKey(templateName)
         return keywords.map { nameKey($0) }.contains { !$0.isEmpty && hay.contains($0) }
     }
 
-    public mutating func set(_ fieldID: Int, included: Bool) {
+    public mutating func set(_ fieldID: Int, included: Bool, template: String = "", name: String = "") {
         include.removeAll { $0 == fieldID }
         exclude.removeAll { $0 == fieldID }
         if included { include.append(fieldID) } else { exclude.append(fieldID) }
+        guard !nameKey(name).isEmpty else { return }
+        let key = FieldRules.key(template: template, name: name)
+        includeNames.removeAll { $0 == key }
+        excludeNames.removeAll { $0 == key }
+        if included { includeNames.append(key) } else { excludeNames.append(key) }
     }
 }
 
@@ -138,6 +180,9 @@ public enum NoteText {
             guard let field = catalog.field(v.fieldID), seen.insert(v.fieldID).inserted else { continue }
             let template = catalog.templateName(field.templateID)
             guard let text = line(name: field.name, templateName: template, dataType: field.dataType, value: v.value) else { continue }
+            // A field with nothing in it is not offered: no letters or digits at all, or only its own label.
+            let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard said.contains(where: { $0.isLetter || $0.isNumber }), !said.hasSuffix(":") else { continue }
             out.append(NoteItem(id: field.id, template: template, name: field.name, text: text,
                                 included: rules.includes(fieldID: field.id, fieldName: field.name, templateName: template)))
         }

@@ -108,14 +108,14 @@ struct FilerSettingsTab: View {
 
                 GroupBox("New patients") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)
-                        Text("Only when the document gives the name, the date of birth and the sex, and nobody in DrChrono could be that person: no patient with a similar name and the same date of birth, and no patient with the same name born within five years of it. A possible duplicate goes to Not Filed instead. The document is filed in the new chart and a task asks \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients never make a chart.")
+                        Toggle("Offer to make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)
+                        Text("A chart is never made by itself. When a document gives the name, the date of birth and the sex of someone who has no chart, it waits on the Not Filed tab with two choices: Create a New Chart, or Save to a Chart to pick the existing one. Creating the chart files the document in it and makes a task for \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients are never offered a new chart.")
                             .font(.caption).foregroundColor(.secondary)
                         Toggle("Email the new patient how to book", isOn: $model.cfg.emailNewPatients)
                             .disabled(!model.cfg.createNewPatients)
                         HStack { Text("Subject"); TextField("Subject", text: $model.cfg.newPatientSubject) }
                         HStack { Text("Text"); TextField("Text", text: $model.cfg.newPatientBody) }
-                        Text("Sent only when a chart was made and the document shows an email address that is clearly the patient's. Keep the patient's name out of the subject and the text.")
+                        Text("Sent when you create the chart, and only when the document shows an email address that is clearly the patient's. Keep the patient's name out of the subject and the text.")
                             .font(.caption).foregroundColor(.secondary)
                     }
                     .padding(6)

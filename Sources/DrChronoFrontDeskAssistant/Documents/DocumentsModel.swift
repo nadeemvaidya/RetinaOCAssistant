@@ -246,18 +246,22 @@ final class DocumentsModel: ObservableObject {
 
     func makeForm(choice: FormChoice?) {
         guard let t = target, let p = patient else { return }
-        guard let template = settings.template(for: t.type.id, choice: choice), let pdf = data(template.file) else {
-            resetOutput()
-            notes = [OutputNote(text: "No form has been added for \(t.type.title) yet. Add the PDF in Settings > Documents.", failed: true)]
-            return
-        }
+        let forms = settings.forms(for: t.type.id, choice: choice)
         let variables = FormVariables.values(patient: p, visitDay: t.day, today: Date(), doctorName: doctorName,
                                              practiceName: letters.cfg.letter.practiceName, practiceLines: practiceLines,
                                              vision: vision, choice: choice)
         // A picked surgery center or insurer is where the form goes; otherwise the one place set for this kind.
         let place = [choice, settings.destinations[t.type.id]].compactMap { $0 }.first { $0.canSend }
-        finish(DocPDF.fill(pdf, values: template.fieldValues(variables)) ?? Data(), sendTo: place)
-        if job != nil && template.mapping.isEmpty {
+        // Every form of the packet is filled and they are put one after another.
+        let filled = forms.compactMap { form in data(form.file).flatMap { DocPDF.fill($0, values: form.fieldValues(variables)) } }
+        guard !filled.isEmpty else {
+            resetOutput()
+            let whose = choice.map { $0.name.isEmpty ? "" : " for \($0.name)" } ?? ""
+            notes = [OutputNote(text: "No form has been added\(whose) yet. Add the PDF in Settings > Documents, under \(t.type.title).", failed: true)]
+            return
+        }
+        finish(filled.count == 1 ? filled[0] : DocPDF.joinEditable(filled), sendTo: place)
+        if job != nil && forms.allSatisfy({ $0.mapping.isEmpty }) {
             notes = [OutputNote(text: "This PDF has no fillable fields matched to the patient's details, so it is shown as it is. Match its fields in Settings > Documents.")]
         }
     }

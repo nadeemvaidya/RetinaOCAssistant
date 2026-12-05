@@ -276,10 +276,20 @@ final class LettersModel: ObservableObject {
 
     /// Ticks or unticks a note field. The choice is remembered for every later letter.
     func setField(_ fieldID: Int, included: Bool) {
-        cfg.fields.set(fieldID, included: included)
+        let known = draft?.items.first { $0.id == fieldID }
+        cfg.fields.set(fieldID, included: included, template: known?.template ?? "", name: known?.name ?? "")
         saveConfig()
         guard var d = draft, let i = d.items.firstIndex(where: { $0.id == fieldID }) else { return }
         d.items[i].included = included
+        if !d.edited { d.body = makeBody(d) }
+        draft = d
+    }
+
+    /// Puts a field just before another (it was dragged there). The order is remembered for every patient.
+    func moveField(_ fieldID: Int, before target: Int) {
+        guard var d = draft else { return }
+        d.items = cfg.fields.move(fieldID, before: target, in: d.items)
+        saveConfig()
         if !d.edited { d.body = makeBody(d) }
         draft = d
     }
@@ -485,10 +495,10 @@ final class LettersModel: ObservableObject {
 
     // MARK: - NPI registry
 
-    func lookup(_ q: NPIRegistry.Query) async -> (results: [Contact], message: String) {
+    func lookup(text: String, state: String, organization: Bool) async -> (results: [Contact], message: String) {
         do {
-            let found = try await NPIRegistry.search(q)
-            return (found, found.isEmpty ? "Nobody matched. Try fewer letters of the first name, or another state." : "")
+            let found = try await NPIRegistry.search(text: text, state: state, organization: organization)
+            return (found, found.isEmpty ? "Nobody matched. Try just the name, fewer words, or clear the state." : "")
         } catch {
             return ([], describe(error))
         }

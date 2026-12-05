@@ -18,6 +18,16 @@ struct PaymentsWindow: View {
             }
             .padding(12)
             Divider()
+            if let gone = payments.lastSetAside {
+                HStack {
+                    Image(systemName: "arrow.uturn.backward.circle")
+                    Text("Set aside the \(gone.dollars) payment from \(paymentTime(gone.createdAt)). Nothing was changed in DrChrono.")
+                    Spacer()
+                    Button("Undo") { payments.undoSetAside() }.keyboardShortcut("z", modifiers: .command)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Color.orange.opacity(0.15))
+            }
             if !payments.config.enabled {
                 Text("Square payments are turned off. Turn them on in Settings > Payments.")
                     .foregroundColor(.secondary).padding(12)
@@ -73,7 +83,7 @@ struct VerifyRow: View {
                     Button(entry.suggestedName.isEmpty ? "Choose Patient…" : "Review and Post…") { onAssign() }
                         .buttonStyle(.borderedProminent)
                     Button("Not a Patient Payment") { payments.dismiss(entry.id) }
-                        .help("Sets it aside. Use this too when the payment was already entered in DrChrono by hand.")
+                        .help("Sets it aside. Use this too when the payment was already entered in DrChrono by hand. It can be undone.")
                 }
                 Text("Square says: " + (entry.payer.isEmpty ? "no name or email" : entry.payer)
                      + (entry.note.isEmpty ? "" : "  ·  Note: \(entry.note)"))
@@ -102,7 +112,7 @@ struct DoneRow: View {
                 Text(entry.auto ? "posted automatically" : "posted by hand").font(.caption).foregroundColor(.secondary)
             } else {
                 Text("Set aside").foregroundColor(.secondary)
-                Button("Bring Back") { payments.restore(entry.id) }.buttonStyle(.borderless)
+                Button("Bring Back") { payments.restore(entry.id) }
             }
             Spacer()
             Text(entry.id).font(.caption).foregroundColor(.secondary).textSelection(.enabled)
