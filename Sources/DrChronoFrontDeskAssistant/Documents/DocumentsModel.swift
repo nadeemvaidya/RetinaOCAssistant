@@ -199,6 +199,9 @@ final class DocumentsModel: ObservableObject {
                     let sheet = try await letters.api.flowsheet(appointment: wanted.appointment)
                     notePDF = sheet.notePDF
                     add(FormVariables.vision(note: sheet.vitals, names: settings.visionFields))
+                    if sheet.unnamed {
+                        failures.append("The Vital Flowsheet could not be read: sign out and sign in again in Settings > Sign-In so DrChrono grants the settings permission.")
+                    }
                 } catch { failures.append(session.describe(error)) }
                 if !complete {
                     do {

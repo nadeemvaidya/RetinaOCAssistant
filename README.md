@@ -63,7 +63,8 @@ The copy happens once. `migrated.json` in the app's folder lists what was copied
 * One DrChrono sign-in serves all three parts. Use the same API application as before; its redirect URIs
   must include `http://localhost:8765/callback`. Do not sign in while Coding Cleanup is signing in: they
   share the port.
-* No scope is requested, so DrChrono offers every scope the API application has. The app reads
+* The sign-in asks for the permissions the app uses by name, including `settings` (needed to read the
+  names of Vital Flowsheet entries). After updating from a build that did not, sign out and in once. The app reads
   appointments, clinical notes, patients, billing, doctors and offices; chart filing also writes documents,
   tasks, EOB records, billing notes and patient insurance. Sign in as a DrChrono user with **Manage
   Patients**, **Access Billing**, **Show Billing Tab** and **Access Scheduling**.
@@ -106,7 +107,7 @@ is clicked. Email and fax ask first.
 |---|---|---|
 | **Referrer Letter** | The visit summary for the patient's referrers, as before | Greyed out until the note is locked. Recipients and **Add Referrer…** are in the letter window. **Fax** sends it; **Print, Save, Email…** gives the other choices. After faxing the button reads "(faxed)". |
 | **Referral Request** | A letter to the patient: "You are being referred to" the doctor picked, then "You may also see" two others | Pick the doctor by name, specialty, city or ZIP, or use the Referrer Letter's picker (address book, NPI lookup, type in); tick a group (Hoag Medical Group, Mission Heritage) to see only its doctors. The two others are drawn at random from the same specialty, the patient's own city or ZIP first. **Fax Request** faxes a separate page to the picked doctor only: "We are referring", the patient's details, and a request to contact the patient. |
-| **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are looked for in the visit's Vital Flowsheet, then in note fields with those names, then in the wording of the note ("VA OD 20/40 PH 20/30 OS 20/25"), and last in the locked note's PDF. Check them on the form before it goes out. |
+| **DMV Form** | The DMV form from Settings with the patient's details and visionOD, visionOS, pinholeOD, pinholeOS filled in | The vision values are looked for in the visit's Vital Flowsheet, then in note fields with those names, then in the wording of the note ("VA OD 20/40 PH 20/30 OS 20/25"), and last in the locked note's PDF. Check them on the form before it goes out. The flowsheet needs DrChrono's `settings` permission, which the app asks for at sign-in: after updating from an older build, sign out and sign in again once. |
 | **Work Excuse** | "To whom it may concern": seen on the visit date, may return the next day | |
 | **Low Vision Referral** | The low vision form from Settings with the patient's details filled in | Finish it by hand and scan it into the fax folder: list the low vision clinic there (Settings > Chart Filer) with "Filed as" set to `Low Vision Referral`, and the scan is faxed to it and filed. |
 | **Surgical Packet** | Every form of the picked surgery center, filled in and put one after another | Each center has its own forms, added under its entry in Settings > Documents. No Save to Chart. |

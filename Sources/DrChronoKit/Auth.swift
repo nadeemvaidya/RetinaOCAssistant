@@ -186,9 +186,14 @@ struct Tokens: Codable {
 
 public actor TokenManager {
     public static let authorizeURL = "https://drchrono.com/o/authorize/"
-    // No scope is sent with the sign-in, so DrChrono offers every scope the API application has.
-    // The app needs: calendar, clinical, patients, billing, user (reads), and for ChartFiler's filing
-    // documents, tasks, EOBs, billing notes and patient insurance (writes).
+    /// Everything the app asks DrChrono for at sign-in. `settings` has to be asked for by name: without it
+    /// the names of the Vital Flowsheet entries (/api/custom_vitals) cannot be read. The rest are the reads
+    /// the schedule needs and the writes for filing documents, tasks, EOBs, new charts and payments.
+    public static let scope = ["user:read", "user:write", "calendar:read", "calendar:write",
+                               "patients:read", "patients:write", "patients:summary:read", "patients:summary:write",
+                               "billing:read", "billing:write", "billing:patient-payment:read", "billing:patient-payment:write",
+                               "clinical:read", "clinical:write", "tasks:read", "tasks:write",
+                               "settings:read"].joined(separator: " ")
     private static let tokenURL = URL(string: "https://drchrono.com/o/token/")!   // the trailing slash matters
 
     private let secrets: SecretStore

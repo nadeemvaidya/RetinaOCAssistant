@@ -109,13 +109,13 @@ final class Session: ObservableObject {
         }
         saveShared()
         let state = UUID().uuidString
-        // No scope is sent, so DrChrono offers every scope the API application has.
         guard var comps = URLComponents(string: TokenManager.authorizeURL) else { return }
         comps.queryItems = [
             URLQueryItem(name: "redirect_uri", value: shared.redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: id),
             URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "scope", value: TokenManager.scope),
         ]
         guard let url = comps.url else { return }
         signInMessage = "Finish signing in in your browser..."

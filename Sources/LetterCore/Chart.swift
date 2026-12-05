@@ -215,13 +215,16 @@ extension DrChrono {
     /// The visit's Vital Flowsheet entries as name -> value pairs, and where the note's PDF is (locked notes).
     /// The names come from /api/custom_vitals; when that list cannot be read the values come back unnamed
     /// and are of no use, so the list is empty.
-    public func flowsheet(appointment: Int) async throws -> (vitals: [(name: String, value: String)], notePDF: URL?) {
+    /// `unnamed` is true when the visit has entries but their names could not be read (sign in again).
+    public func flowsheet(appointment: Int) async throws
+        -> (vitals: [(name: String, value: String)], notePDF: URL?, unnamed: Bool) {
         let a = try await object("/api/appointments/\(appointment)", query: [("verbose", "true")])
         let note = a["clinical_note"] as? [String: Any]
         let pdf = URL(string: J.str(note?["pdf"]))
         let entries = (a["custom_vitals"] as? [[String: Any]]) ?? []
         let filled = entries.filter { !J.str($0["value"]).trimmingCharacters(in: .whitespaces).isEmpty }
-        guard !filled.isEmpty else { return ([], pdf) }
+        let link = pdf?.scheme == "https" ? pdf : nil
+        guard !filled.isEmpty else { return ([], link, false) }
         var names: [Int: String] = [:]
         if let types = try? await getAll("/api/custom_vitals", query: [("page_size", "250")]) {
             for t in types { if let id = J.int(t["id"]) { names[id] = J.str(t["name"]) } }
@@ -230,7 +233,7 @@ extension DrChrono {
             guard let id = J.int(e["vital_type"]), let name = names[id], !name.isEmpty else { return nil }
             return (name: name, value: J.str(e["value"]))
         }
-        return (vitals, pdf?.scheme == "https" ? pdf : nil)
+        return (vitals, link, names.isEmpty)
     }
 
     public func fieldType(_ id: Int) async throws -> FieldInfo? {
