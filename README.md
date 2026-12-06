@@ -430,3 +430,10 @@ eye": everything from the first mention of risks, benefits, alternatives or cons
 entry that says "to consider" or "would recommend observation" is ignored. Fields named Procedure, Consent or
 Operation are matched by themselves when a form is added; for a form added earlier, choose the variable under
 Fields in Settings > Documents. The box can still be typed in before the form goes out.
+
+## License
+
+RetinaOC Assistant is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License, version 3, as published by the Free Software Foundation. It is distributed in the
+hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
