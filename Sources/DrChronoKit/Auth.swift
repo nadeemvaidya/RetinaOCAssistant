@@ -41,7 +41,7 @@ public enum DCError: Error, CustomStringConvertible {
         switch self {
         case .authRequired(let m): return m
         case .rateLimited(let s):
-            return "DrChrono's hourly call limit was reached. Try again in about \(max(1, s / 60)) min."
+            return "DrChrono's call limit was reached and it asked this Mac to wait. Nothing is wrong with the sign-in: leave the app alone and try again in about \(max(1, (s + 59) / 60)) min."
         case .http(let s, let what, _):
             switch s {
             case 400: return "\(what) answered 400: DrChrono refused what was sent"
@@ -261,7 +261,20 @@ public actor TokenManager {
         _ = try await redeem(["grant_type": "authorization_code", "code": code, "redirect_uri": redirectURI])
     }
 
+    // When DrChrono's token address answers 429 it wants this Mac to stop asking for a while. Asking
+    // again (every waiting file and every refresh of the schedule would) only keeps the block going, so
+    // nothing is sent there until the wait is over. Remembered across restarts of the app.
+    private static let waitKey = "drchrono.tokenAddressBlockedUntil"
+
+    /// How many seconds DrChrono still wants this Mac to wait before signing in or refreshing; 0 when free.
+    public func waitSeconds() -> Int {
+        let until = UserDefaults.standard.double(forKey: Self.waitKey)
+        return max(0, Int((until - Date().timeIntervalSince1970).rounded(.up)))
+    }
+
     private func redeem(_ params: [String: String]) async throws -> String {
+        let wait = waitSeconds()
+        if wait > 0 { throw DCError.rateLimited(wait) }
         guard let cid = secrets.get("client_id"), !cid.isEmpty,
               let secret = secrets.get("client_secret"), !secret.isEmpty else {
             throw DCError.authRequired("The DrChrono client ID and client secret are not set.")
@@ -282,6 +295,12 @@ public actor TokenManager {
             throw DCError.network(error.localizedDescription)
         }
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 {
+            let asked = Int((result.1 as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
+            let seconds = min(max(asked, 600), 3600)          // at least ten minutes, at most an hour
+            UserDefaults.standard.set(Date().timeIntervalSince1970 + Double(seconds), forKey: Self.waitKey)
+            throw DCError.rateLimited(seconds)
+        }
         if status == 400 || status == 401 {
             // DrChrono's own word for what was wrong (invalid_client, invalid_grant ...). Never a patient detail.
             let word = ((try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any])?["error"] as? String ?? ""

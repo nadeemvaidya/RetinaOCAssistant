@@ -454,3 +454,7 @@ are not the ones on DrChrono's API page; enter both again. `invalid_grant` while
 address in Settings does not match the one registered for the API application. `invalid_grant` at any other
 time: the saved sign-in has expired or been withdrawn; sign in again. If the app says the ID and secret
 could not be saved to the Keychain, quit and reopen it and choose Always Allow when macOS asks.
+
+If the message is about DrChrono's call limit (the token address answered 429), nothing is wrong with the
+sign-in: DrChrono has asked this Mac to wait. The app stops asking until the wait is over (ten minutes to an
+hour), because asking again only lengthens it. Leave it alone, then sign in or carry on.

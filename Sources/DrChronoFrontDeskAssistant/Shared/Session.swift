@@ -114,6 +114,12 @@ final class Session: ObservableObject {
             return
         }
         saveShared()
+        // DrChrono has asked this Mac to wait: signing in now would be refused and would lengthen the wait.
+        let wait = await tokens.waitSeconds()
+        guard wait == 0 else {
+            signInMessage = DCError.rateLimited(wait).description
+            return
+        }
         let state = UUID().uuidString
         guard var comps = URLComponents(string: TokenManager.authorizeURL) else { return }
         comps.queryItems = [
