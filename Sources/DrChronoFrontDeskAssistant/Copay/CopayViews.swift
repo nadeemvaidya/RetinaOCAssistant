@@ -322,6 +322,8 @@ struct VisitRow: View {
 
             HeatAmount(amount: visit.priorBalance, hotAt: hotAt)
                 .help(visit.priorBalance == nil ? "The balance could not be loaded"
+                      : abs(visit.assistedPrior) > 0.004
+                      ? "Patient balance on earlier visits, leaving out \(money(visit.assistedPrior)) for the drug and injection, which copay assistance pays"
                       : "Patient balance on earlier visits")
             HeatAmount(amount: visit.today, hotAt: hotAt)
                 .help(todayHelp)
@@ -541,6 +543,6 @@ struct CopayAssistanceBadge: View {
         .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 5).fill(Color(hue: 0.992, saturation: 0.84, brightness: 0.74)))
         .fixedSize()
-        .help("This patient has the Copay Assistance flag in DrChrono. The drug (J or Q code) and 67028 are left out of today's estimate.")
+        .help("This patient has the Copay Assistance flag in DrChrono. The drug (J or Q code) and 67028 are left out of today's estimate and of the prior balance.")
     }
 }

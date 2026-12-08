@@ -442,6 +442,7 @@ or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
 
 A patient with DrChrono's "Copay Assistance" flag shows a red **Copay Assistance** badge beside their name.
 For those patients the drug (any J or Q code) and the injection (67028) are left out of today's estimate: in the
-expanded view the amounts are still shown next to the codes, greyed and marked "copay assistance". Flags are
+expanded view the amounts are still shown next to the codes, greyed and marked "copay assistance". The prior
+balance leaves out what is still owed on those codes from earlier visits too. Flags are
 read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
 permission, the same one the Vital Flowsheet needs.

@@ -43,6 +43,9 @@ struct CopayVisit: Identifiable, Sendable {
     var priorBalance: Double?            // nil = could not be loaded
     /// The patient carries DrChrono's "Copay Assistance" flag.
     var copayAssistance = false
+    /// Owed on earlier visits for the drug and injection, which copay assistance pays: already left
+    /// out of `priorBalance`. Zero for a patient without the flag.
+    var assistedPrior: Double = 0
 
     /// Estimated patient share for today's codes, leaving out excluded ones and those paid by
     /// copay assistance.
@@ -478,8 +481,10 @@ final class CopayStore: ObservableObject {
         let index = HistoryIndex(Array(history.records.values))
         let ignored = ignoredCodes
         var balances: [String: Double] = [:]
+        var assistedBalances: [String: Double] = [:]     // the part owed on J/Q codes and 67028
         for r in history.records.values where r.id.hasPrefix("li:") && r.serviceDate < day {
             balances[r.patient, default: 0] += r.patientBalance
+            if CopayAssistance.covers(code: r.code) { assistedBalances[r.patient, default: 0] += r.patientBalance }
         }
         var built: [CopayVisit] = []
         for visit in raw {
@@ -511,15 +516,18 @@ final class CopayStore: ObservableObject {
                                       excluded: off.contains(lineID),
                                       assisted: (info?.assistance ?? false) && CopayAssistance.covers(code: code.code)))
             }
+            // A flagged patient is not asked for what is owed on the drug and injection of earlier visits either.
+            let flagged = info?.assistance ?? false
+            let assistedPrior = flagged ? roundCents(assistedBalances["id:\(visit.patientID)"] ?? 0) : 0
             let balance: Double? = info?.historyAt == nil ? nil
-                : roundCents(balances["id:\(visit.patientID)"] ?? 0)
+                : roundCents((balances["id:\(visit.patientID)"] ?? 0) - assistedPrior)
             built.append(CopayVisit(id: visit.id, patientID: visit.patientID,
                                     patient: info?.name ?? "Patient \(visit.patientID)",
                                     time: visit.time,
                                     insurer: visit.insurer.isEmpty ? "No insurer on file" : visit.insurer,
                                     visitType: visit.visitType, kind: visit.kind,
                                     billingStatus: visit.billingStatus, lines: lines, priorBalance: balance,
-                                    copayAssistance: info?.assistance ?? false))
+                                    copayAssistance: flagged, assistedPrior: assistedPrior))
         }
         visits = built.sorted { ($0.time, $0.id) < ($1.time, $1.id) }
         updateStatus()
