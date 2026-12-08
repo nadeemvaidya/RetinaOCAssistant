@@ -276,11 +276,12 @@ public enum CopayAssistance {
         letters(name).contains("copayassist")
     }
 
-    /// The codes the programme pays: the drug (any J code) and the intravitreal injection, 67028.
+    /// The codes the programme pays: the drug (any J code, or a Q code, which some biosimilars bill
+    /// under) and the intravitreal injection, 67028.
     public static func covers(code: String) -> Bool {
         let c = code.trimmingCharacters(in: .whitespaces).uppercased()
         if c == "67028" { return true }
-        return c.count == 5 && c.hasPrefix("J") && c.dropFirst().allSatisfy { $0.isNumber }
+        return c.count == 5 && (c.hasPrefix("J") || c.hasPrefix("Q")) && c.dropFirst().allSatisfy { $0.isNumber }
     }
 
     /// Whether a patient (as /api/patients returns them) carries the flag. `typeNames` maps a flag

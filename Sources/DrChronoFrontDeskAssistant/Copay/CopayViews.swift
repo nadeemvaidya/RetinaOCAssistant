@@ -541,6 +541,6 @@ struct CopayAssistanceBadge: View {
         .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 5).fill(Color(hue: 0.992, saturation: 0.84, brightness: 0.74)))
         .fixedSize()
-        .help("This patient has the Copay Assistance flag in DrChrono. The drug (J code) and 67028 are left out of today's estimate.")
+        .help("This patient has the Copay Assistance flag in DrChrono. The drug (J or Q code) and 67028 are left out of today's estimate.")
     }
 }

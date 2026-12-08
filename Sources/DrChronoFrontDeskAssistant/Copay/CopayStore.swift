@@ -14,7 +14,7 @@ struct CodeLine: Identifiable, Sendable {
     let source: CodeSource
     let estimate: Estimate
     var excluded: Bool
-    /// Paid by the patient's copay assistance (a J code or 67028 on a flagged patient): shown, greyed,
+    /// Paid by the patient's copay assistance (a J or Q code or 67028 on a flagged patient): shown, greyed,
     /// and left out of what the patient is asked for.
     var assisted = false
 

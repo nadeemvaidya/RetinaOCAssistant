@@ -343,6 +343,8 @@ final class CopayCoreTests: XCTestCase {
         XCTAssertTrue(CopayAssistance.covers(code: "67028"))
         XCTAssertTrue(CopayAssistance.covers(code: "J0178"))
         XCTAssertTrue(CopayAssistance.covers(code: " j2778 "))
+        XCTAssertTrue(CopayAssistance.covers(code: "Q5124"))
+        XCTAssertFalse(CopayAssistance.covers(code: "QUICK"))
         XCTAssertFalse(CopayAssistance.covers(code: "92134"))
         XCTAssertFalse(CopayAssistance.covers(code: "99214"))
         XCTAssertFalse(CopayAssistance.covers(code: "67036"))
