@@ -338,4 +338,30 @@ final class CopayCoreTests: XCTestCase {
                                                 (702, "2026-11-15", 10), (702, "2026-11-15", -10)])
         XCTAssertEqual(b, [AppointmentBalance(appointment: 700, day: "2026-10-01", cents: 4050)])
     }
+
+    func testCopayAssistanceCodes() {
+        XCTAssertTrue(CopayAssistance.covers(code: "67028"))
+        XCTAssertTrue(CopayAssistance.covers(code: "J0178"))
+        XCTAssertTrue(CopayAssistance.covers(code: " j2778 "))
+        XCTAssertFalse(CopayAssistance.covers(code: "92134"))
+        XCTAssertFalse(CopayAssistance.covers(code: "99214"))
+        XCTAssertFalse(CopayAssistance.covers(code: "67036"))
+        XCTAssertFalse(CopayAssistance.covers(code: "JOINT"))
+        XCTAssertFalse(CopayAssistance.covers(code: "G2211"))
+    }
+
+    func testCopayAssistanceFlag() {
+        XCTAssertTrue(CopayAssistance.isFlag("Copay Assistance"))
+        XCTAssertTrue(CopayAssistance.isFlag("CO-PAY ASSISTANCE"))
+        XCTAssertFalse(CopayAssistance.isFlag("Copay due at check-in"))
+        XCTAssertFalse(CopayAssistance.isFlag(""))
+        XCTAssertTrue(CopayAssistance.flagged(patient: ["patient_flags": [["id": 4, "name": "Copay Assistance", "archived": false]]]))
+        XCTAssertFalse(CopayAssistance.flagged(patient: ["patient_flags": [["id": 4, "name": "Copay Assistance", "archived": true]]]))
+        XCTAssertFalse(CopayAssistance.flagged(patient: ["patient_flags": [["id": 5, "name": "Needs interpreter"]]]))
+        XCTAssertTrue(CopayAssistance.flagged(patient: ["patient_flags_attached": [["flag_type": 4, "flag_text": ""]]],
+                                              typeNames: [4: "Copay Assistance"]))
+        XCTAssertFalse(CopayAssistance.flagged(patient: ["patient_flags_attached": [["flag_type": 4, "flag_text": ""]]],
+                                               typeNames: [5: "Copay Assistance"]))
+        XCTAssertFalse(CopayAssistance.flagged(patient: ["first_name": "Pat"]))
+    }
 }

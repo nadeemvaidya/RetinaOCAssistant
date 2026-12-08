@@ -310,6 +310,7 @@ struct VisitRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(visit.patient).font(.body.weight(.medium)).lineLimit(1)
+                    if visit.copayAssistance { CopayAssistanceBadge() }
                     if !visit.unestimated.isEmpty {
                         Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
                             .help("No history to estimate \(visit.unestimated.joined(separator: ", ")). Today's amount leaves them out.")
@@ -337,6 +338,9 @@ struct VisitRow: View {
     }
 
     private var todayHelp: String {
+        if visit.copayAssistance && visit.assistedAmount > 0.004 {
+            return "Leaves out \(money(visit.assistedAmount)) for the drug and injection, which copay assistance pays"
+        }
         switch visit.kind {
         case .unlocked: return "Estimate from the codes this visit usually carries. Updates when the note is locked."
         case .locked, .billed: return "Estimate from the codes on the locked visit"
@@ -406,7 +410,8 @@ struct VisitRow: View {
         Text(value > 0.004 ? money(value) : "–")
             .strikethrough(line.excluded)
             .monospacedDigit()
-            .foregroundStyle(line.excluded || value <= 0.004 ? Color.secondary : Color.primary)
+            .foregroundStyle(!line.counts || value <= 0.004 ? Color.secondary : Color.primary)
+            .opacity(line.assisted ? 0.55 : 1)
     }
 
     @ViewBuilder
@@ -425,7 +430,8 @@ struct VisitRow: View {
             Text(line.label)
                 .strikethrough(line.excluded)
                 .font(.system(.body, design: .monospaced))
-                .foregroundStyle(line.excluded ? Color.secondary : Color.primary)
+                .foregroundStyle(line.counts ? Color.primary : Color.secondary)
+                .opacity(line.assisted ? 0.55 : 1)
             part(line.estimate.copay, line)
             part(line.estimate.deductible, line)
             part(line.estimate.coinsurance, line)
@@ -434,9 +440,11 @@ struct VisitRow: View {
                 .strikethrough(line.excluded)
                 .font(.body.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(line.excluded ? Color.secondary
+                .foregroundStyle(!line.counts ? Color.secondary
                                  : line.estimate.basis == .none ? Color.orange : Color.primary)
-            Text(basisText(line))
+                .opacity(line.assisted ? 0.55 : 1)
+                .help(line.assisted ? "Paid by copay assistance: not added to today's estimate" : "")
+            Text(line.assisted ? "copay assistance · " + basisText(line) : basisText(line))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -518,5 +526,21 @@ struct CopaySettingsTab: View {
             .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
         store.saveConfig()
         Task { await store.reload() }
+    }
+}
+
+/// DrChrono's "Copay Assistance" patient flag: white lettering on the practice's red.
+struct CopayAssistanceBadge: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "flag.fill").font(.system(size: 9, weight: .bold))
+            Text("Copay Assistance").font(.caption.weight(.bold)).lineLimit(1)
+        }
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color(hue: 0.992, saturation: 0.84, brightness: 0.74)))
+        .fixedSize()
+        .help("This patient has the Copay Assistance flag in DrChrono. The drug (J code) and 67028 are left out of today's estimate.")
     }
 }

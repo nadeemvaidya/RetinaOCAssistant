@@ -14,6 +14,12 @@ struct CodeLine: Identifiable, Sendable {
     let source: CodeSource
     let estimate: Estimate
     var excluded: Bool
+    /// Paid by the patient's copay assistance (a J code or 67028 on a flagged patient): shown, greyed,
+    /// and left out of what the patient is asked for.
+    var assisted = false
+
+    /// Whether the line adds to the visit's estimate.
+    var counts: Bool { !excluded && !assisted }
 
     var label: String {
         let mods = modifiers.isEmpty ? "" : "-" + modifiers.joined(separator: ",")
@@ -35,17 +41,25 @@ struct CopayVisit: Identifiable, Sendable {
     var billingStatus: String
     var lines: [CodeLine]
     var priorBalance: Double?            // nil = could not be loaded
+    /// The patient carries DrChrono's "Copay Assistance" flag.
+    var copayAssistance = false
 
-    /// Estimated patient share for today's codes, leaving out excluded ones.
+    /// Estimated patient share for today's codes, leaving out excluded ones and those paid by
+    /// copay assistance.
     var today: Double {
-        roundCents(lines.filter { !$0.excluded }.reduce(0) { $0 + $1.estimate.total })
+        roundCents(lines.filter { $0.counts }.reduce(0) { $0 + $1.estimate.total })
+    }
+
+    /// What copay assistance is expected to pay today.
+    var assistedAmount: Double {
+        roundCents(lines.filter { $0.assisted && !$0.excluded }.reduce(0) { $0 + $1.estimate.total })
     }
 
     var total: Double { roundCents((priorBalance ?? 0) + today) }
 
     /// Codes that count toward today but have no history to estimate from.
     var unestimated: [String] {
-        lines.filter { !$0.excluded && $0.estimate.basis == .none }.map { $0.code }
+        lines.filter { $0.counts && $0.estimate.basis == .none }.map { $0.code }
     }
 }
 
@@ -101,6 +115,8 @@ private struct CopayPatient {
     var keys: Set<String>
     var named = false
     var historyAt: Date?                 // when this patient's billed codes were last loaded
+    var assistance = false               // carries the "Copay Assistance" flag
+    var flagsAt: Date?                   // when the patient's flags were last read
 }
 
 /// The copay estimates: the day's schedule with what each patient is likely to owe.
@@ -128,6 +144,7 @@ final class CopayStore: ObservableObject {
     private let api: DrchronoAPI
     private let history = HistoryStore()
     private var patients: [Int: CopayPatient] = [:]          // names stay in memory only
+    private var flagTypes: [Int: String]?                    // DrChrono's patient flag names, by id
     private var profileNames: [Int: String] = [:]
     private var raw: [RawVisit] = []
     private var rawDay = ""
@@ -431,6 +448,21 @@ final class CopayStore: ObservableObject {
             if let key = patientNameKey(first: first, last: last) { info.keys.insert(key) }
             info.named = true
         }
+        // Flags can be added during the day, so they are read again every half hour.
+        if info.flagsAt.map({ Date().timeIntervalSince($0) > 1800 }) ?? true,
+           let p = try? await api.get("/api/patients/\(id)", query: ["verbose": "true"]) as? [String: Any] {
+            let attached = (p["patient_flags_attached"] as? [[String: Any]]) ?? []
+            if !attached.isEmpty && flagTypes == nil {
+                // Names for flags that come back as an id only. Needs the settings permission; without
+                // it the list stays empty and only flags that carry their own name are recognised.
+                let types = (try? await api.getAll("/api/patient_flag_types")) ?? []
+                var names: [Int: String] = [:]
+                for t in types { if let tid = intValue(t["id"]) { names[tid] = (t["name"] as? String) ?? "" } }
+                flagTypes = names
+            }
+            info.assistance = CopayAssistance.flagged(patient: p, typeNames: flagTypes ?? [:])
+            info.flagsAt = Date()
+        }
         let stale = info.historyAt.map { Date().timeIntervalSince($0) > 3600 } ?? true
         if stale, let rows = try? await api.getAll("/api/line_items",
                                                    query: ["patient": String(id), "page_size": "250"]) {
@@ -476,7 +508,8 @@ final class CopayStore: ObservableObject {
                                       patientKeys: keys, payer: visit.payerKey, visitDate: day, index: index)
                 lines.append(CodeLine(id: lineID, code: code.code, modifiers: code.modifiers,
                                       quantity: code.quantity, source: code.source, estimate: result,
-                                      excluded: off.contains(lineID)))
+                                      excluded: off.contains(lineID),
+                                      assisted: (info?.assistance ?? false) && CopayAssistance.covers(code: code.code)))
             }
             let balance: Double? = info?.historyAt == nil ? nil
                 : roundCents(balances["id:\(visit.patientID)"] ?? 0)
@@ -485,7 +518,8 @@ final class CopayStore: ObservableObject {
                                     time: visit.time,
                                     insurer: visit.insurer.isEmpty ? "No insurer on file" : visit.insurer,
                                     visitType: visit.visitType, kind: visit.kind,
-                                    billingStatus: visit.billingStatus, lines: lines, priorBalance: balance))
+                                    billingStatus: visit.billingStatus, lines: lines, priorBalance: balance,
+                                    copayAssistance: info?.assistance ?? false))
         }
         visits = built.sorted { ($0.time, $0.id) < ($1.time, $1.id) }
         updateStatus()

@@ -261,3 +261,44 @@ public struct CodeFilter: Equatable, Sendable {
         return exact.contains(c) || prefixes.contains { c.hasPrefix($0) } || suffixes.contains { c.hasSuffix($0) }
     }
 }
+
+// MARK: - Copay assistance
+
+/// Patients flagged "Copay Assistance" in DrChrono have their drug and its injection paid by a
+/// manufacturer or foundation programme, so those codes are left out of what the patient is asked for.
+public enum CopayAssistance {
+    private static func letters(_ s: String) -> String {
+        String(s.lowercased().filter { $0 >= "a" && $0 <= "z" })
+    }
+
+    /// "Copay Assistance", "Co-pay assistance", "COPAY ASSIST" ...
+    public static func isFlag(_ name: String) -> Bool {
+        letters(name).contains("copayassist")
+    }
+
+    /// The codes the programme pays: the drug (any J code) and the intravitreal injection, 67028.
+    public static func covers(code: String) -> Bool {
+        let c = code.trimmingCharacters(in: .whitespaces).uppercased()
+        if c == "67028" { return true }
+        return c.count == 5 && c.hasPrefix("J") && c.dropFirst().allSatisfy { $0.isNumber }
+    }
+
+    /// Whether a patient (as /api/patients returns them) carries the flag. `typeNames` maps a flag
+    /// type's id to its name, for flags that come back as an id only.
+    public static func flagged(patient: [String: Any], typeNames: [Int: String] = [:]) -> Bool {
+        func int(_ any: Any?) -> Int? {
+            if let n = any as? NSNumber { return n.intValue }
+            if let s = any as? String { return Int(s) }
+            return nil
+        }
+        func on(_ any: Any?) -> Bool { (any as? NSNumber)?.boolValue ?? false }
+        for flag in (patient["patient_flags"] as? [[String: Any]]) ?? [] where !on(flag["archived"]) {
+            if isFlag((flag["name"] as? String) ?? "") { return true }
+        }
+        for flag in (patient["patient_flags_attached"] as? [[String: Any]]) ?? [] {
+            if let id = int(flag["flag_type"]), isFlag(typeNames[id] ?? "") { return true }
+            if isFlag((flag["flag_text"] as? String) ?? "") { return true }
+        }
+        return false
+    }
+}

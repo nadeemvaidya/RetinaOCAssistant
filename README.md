@@ -437,3 +437,11 @@ RetinaOC Assistant is free software: you can redistribute it and/or modify it un
 General Public License, version 3, as published by the Free Software Foundation. It is distributed in the
 hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
 or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+## Copay assistance
+
+A patient with DrChrono's "Copay Assistance" flag shows a red **Copay Assistance** badge beside their name.
+For those patients the drug (any J code) and the injection (67028) are left out of today's estimate: in the
+expanded view the amounts are still shown next to the codes, greyed and marked "copay assistance". Flags are
+read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
+permission, the same one the Vital Flowsheet needs.
