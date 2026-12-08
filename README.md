@@ -446,3 +446,11 @@ expanded view the amounts are still shown next to the codes, greyed and marked "
 balance leaves out what is still owed on those codes from earlier visits too. Flags are
 read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
 permission, the same one the Vital Flowsheet needs.
+
+## When DrChrono refuses the sign-in
+
+The message now carries DrChrono's own reason. `invalid_client`: the client ID and secret stored on this Mac
+are not the ones on DrChrono's API page; enter both again. `invalid_grant` while signing in: the redirect
+address in Settings does not match the one registered for the API application. `invalid_grant` at any other
+time: the saved sign-in has expired or been withdrawn; sign in again. If the app says the ID and secret
+could not be saved to the Keychain, quit and reopen it and choose Always Allow when macOS asks.

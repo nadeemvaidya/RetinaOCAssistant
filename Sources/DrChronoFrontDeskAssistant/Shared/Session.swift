@@ -100,9 +100,15 @@ final class Session: ObservableObject {
         defer { signingIn = false }
         let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         let sec = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        secrets.set("client_id", id)
-        if !sec.isEmpty { secrets.set("client_secret", sec) }
+        // If the Keychain will not take the new values the old ones would be sent instead, and DrChrono
+        // would refuse them: say so rather than go on to a sign-in that cannot work.
+        var saved = secrets.set("client_id", id)
+        if !sec.isEmpty { saved = secrets.set("client_secret", sec) && saved }
         hasSecret = !(secrets.get("client_secret") ?? "").isEmpty
+        guard saved else {
+            signInMessage = "The client ID and secret could not be saved to this Mac's Keychain. Quit the app, open it again, and choose Always Allow when macOS asks about the Keychain. If it still fails, delete the \"DrChronoFrontDeskAssistant\" entries in the Keychain Access app and enter them again."
+            return
+        }
         guard !id.isEmpty, hasSecret else {
             signInMessage = "Enter the client ID and the client secret first."
             return

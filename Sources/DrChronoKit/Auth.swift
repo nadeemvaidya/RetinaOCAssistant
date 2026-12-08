@@ -103,7 +103,12 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
         // Update in place when the item exists, so there is never a moment with no value stored.
         let update = SecItemUpdate(base(key) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if update == errSecSuccess { return true }
-        guard update == errSecItemNotFound else { return false }
+        if update != errSecItemNotFound {
+            // The item is there but cannot be changed, which happens when an earlier build of the app made
+            // it and macOS no longer counts this build as its owner. Replace it rather than keep a value
+            // nobody can update (a stale client secret would make every sign-in fail).
+            guard SecItemDelete(base(key) as CFDictionary) == errSecSuccess else { return false }
+        }
         var add = base(key)
         add[kSecValueData as String] = data
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
@@ -123,7 +128,9 @@ public final class KeychainStore: SecretStore, @unchecked Sendable {
     private func load() -> [String: String] {
         if let c = cache { return c }
         let found = read(Self.vault)
-        if let data = found.value, let all = try? JSONDecoder().decode([String: String].self, from: data) {
+        if let data = found.value {
+            // Something unreadable in the item is of no use to anyone: start again from empty.
+            let all = (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
             cache = all
             return all
         }
@@ -196,6 +203,21 @@ public actor TokenManager {
                                "settings:read"].joined(separator: " ")
     private static let tokenURL = URL(string: "https://drchrono.com/o/token/")!   // the trailing slash matters
 
+    /// What to tell a person when DrChrono's token address answers 400 or 401, by the reason it gives.
+    static func refusal(status: Int, error: String, signingIn: Bool) -> String {
+        let code = error.isEmpty ? "\(status)" : "\(status), \(error)"
+        switch error {
+        case "invalid_client":
+            return "DrChrono does not recognise the client ID and client secret stored on this Mac (\(code)). Enter both again in Settings > Sign-In, exactly as shown on DrChrono's API page, then sign in."
+        case "invalid_grant" where signingIn:
+            return "DrChrono refused to finish the sign-in (\(code)). The redirect address in Settings > Sign-In must match the one registered for the API application exactly. Check it, then sign in again."
+        case "invalid_grant":
+            return "The saved DrChrono sign-in is no longer valid (\(code)). Sign in again in Settings > Sign-In."
+        default:
+            return "DrChrono rejected the sign-in (\(code)). Waiting will not fix it: check the client ID and secret, then sign in again."
+        }
+    }
+
     private let secrets: SecretStore
     private let session: URLSession
     private var refreshing: Task<String, Error>?
@@ -261,7 +283,9 @@ public actor TokenManager {
         }
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
         if status == 400 || status == 401 {
-            throw DCError.authRequired("DrChrono rejected the sign-in (\(status)). Waiting will not fix it: check the client ID and secret, then sign in again.")
+            // DrChrono's own word for what was wrong (invalid_client, invalid_grant ...). Never a patient detail.
+            let word = ((try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any])?["error"] as? String ?? ""
+            throw DCError.authRequired(Self.refusal(status: status, error: word, signingIn: params["grant_type"] == "authorization_code"))
         }
         guard (200..<300).contains(status),
               let obj = (try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any],
