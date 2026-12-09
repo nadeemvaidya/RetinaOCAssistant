@@ -601,10 +601,12 @@ final class FilerModel: ObservableObject {
     /// Files a document left in Not Filed in the chart a person picked, by running it through the usual
     /// steps again with that choice. For a document naming several patients this settles one of them; the
     /// others' parts are redacted in this patient's copy as usual.
-    func file(_ item: ReviewItem, to patient: PatientRecord) {
+    /// `task`: once it is in the chart, make the task for the Front Office group to file, process and notate it.
+    func file(_ item: ReviewItem, to patient: PatientRecord, task: Bool) {
         guard let sha = item.sha else { return }
-        pipeline.choose(sha: sha, block: item.block ?? 0, patient: patient)
-        append(.info, "A person chose patient \(patient.id) for a document in Not Filed; filing it now")
+        pipeline.choose(sha: sha, block: item.block ?? 0, patient: patient, task: task)
+        append(.info, "A person chose patient \(patient.id) for a document in Not Filed; filing it now"
+                      + (task ? " and asking for a task" : ""))
         tryAgain(item)
     }
 

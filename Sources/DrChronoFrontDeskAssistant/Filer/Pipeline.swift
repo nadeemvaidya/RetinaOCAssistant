@@ -90,6 +90,9 @@ private final class FollowUp {
     var actions: [String] = []
     /// What a person should check or do by hand.
     var problems: [String] = []
+    /// A person asked for this task when filing the document by hand: it is made even when the tasks
+    /// for EOBs and prior authorizations are switched off.
+    var asked = false
 
     init(index: Int, patient: PatientRecord, kind: DocKind, piece: URL, documentID: Int?) {
         self.index = index; self.patient = patient; self.kind = kind; self.piece = piece; self.documentID = documentID
@@ -104,7 +107,9 @@ private final class FollowUp {
         case .priorAuth:
             lines.append("ChartFiler filed this prior authorization in the chart\(doc). Please enter it in the patient's Authorizations section.")
         case .general, .insuranceCard:
-            lines.append("ChartFiler filed this document in the chart\(doc).")
+            lines.append(asked
+                ? "ChartFiler could not match this document to a chart by itself; a person filed it in this chart by hand\(doc). Please file, process and notate it."
+                : "ChartFiler filed this document in the chart\(doc).")
         }
         if !details.isEmpty { lines.append("Read from the document: " + details.joined(separator: " | ")) }
         if !actions.isEmpty { lines.append("Already done by ChartFiler: " + actions.joined(separator: "; ") + ".") }
@@ -477,15 +482,19 @@ final class Pipeline {
     struct Manual {
         var patients: [Int: PatientRecord] = [:]
         var create: Set<Int> = []
+        /// The parts a person wants a Front Office task for once they are in the chart.
+        var task: Set<Int> = []
     }
 
     /// By the file's fingerprint. Kept while the app runs; the file is then processed again with these.
     private var manual: [String: Manual] = [:]
 
     /// File this patient's part of the document in the chart a person picked.
-    func choose(sha: String, block: Int, patient: PatientRecord) {
+    /// `task`: also make the "File, Process and Notate" task once the document is in the chart.
+    func choose(sha: String, block: Int, patient: PatientRecord, task: Bool) {
         manual[sha, default: Manual()].patients[block] = patient
         manual[sha]?.create.remove(block)
+        if task { manual[sha]?.task.insert(block) } else { manual[sha]?.task.remove(block) }
     }
 
     /// Make a new chart for this patient on the document: a person has said to.
@@ -805,7 +814,17 @@ final class Pipeline {
             job.moves.append((piece, wrote ? job.folders.filed : job.folders.simulated, fileName, wrote ? localKey : nil))
         }
 
-        guard kind != .general else { return }
+        if kind == .general {
+            // Filed by hand from Not Filed, with the task asked for: Front Office is told to finish the job.
+            if manual[job.sha]?.patients[index] != nil, manual[job.sha]?.task.contains(index) == true {
+                let asked = FollowUp(index: index, patient: patient, kind: kind, piece: piece, documentID: documentID)
+                let title = job.cfg.manualTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                asked.title = title.isEmpty ? "File, Process and Notate" : title
+                asked.asked = true
+                job.followUps.append(asked)
+            }
+            return
+        }
         let follow = FollowUp(index: index, patient: patient, kind: kind, piece: piece, documentID: documentID)
         job.followUps.append(follow)
 
@@ -950,8 +969,7 @@ final class Pipeline {
     // MARK: the Front Office task for every EOB and prior authorization
 
     private func createTasks(_ job: Job) async throws {
-        guard job.cfg.createTasks else { return }
-        for f in job.followUps {
+        for f in job.followUps where job.cfg.createTasks || f.asked {
             let key = "\(job.sha)|task|\(f.index)|\(f.patient.id)"
             if store.done(key) != nil { continue }
             guard job.allowed(f.patient.id) else {

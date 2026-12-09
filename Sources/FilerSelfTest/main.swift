@@ -391,6 +391,8 @@ do {
     c = Config(); c.batchGap = 0; c.batchOver = 0
     expect(BatchPolicy(c).gap == 5 && BatchPolicy(c).over == 1, "the rest and the limit are never zero")
     let old = try! JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    expect(old.manualTaskTitle == "File, Process and Notate" && old.taskGroupName == "Front Office",
+           "the task for a PDF filed by hand goes to Front Office as File, Process and Notate")
     expect(old.holdBatches && old.batchOver == 2 && old.batchFrom == 18 && old.batchUntil == 6 && old.batchGap == 45,
            "settings saved by an earlier build get the defaults")
 }

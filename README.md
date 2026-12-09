@@ -467,3 +467,11 @@ at a time with a rest between them, so it cannot use up DrChrono's hourly call a
 that arrives by itself while a batch is held is still filed straight away. The Chart Filer window shows how
 many are held and has a **File Held Now** button; the hours, the size of a batch and the rest are in
 Settings > Chart Filer > Big uploads.
+
+## A task for a PDF filed by hand
+
+When you pick the chart for a PDF on the Not Filed tab (Save to a Chart), the sheet has a tick box, already
+ticked, to create a DrChrono task for the Front Office group: "File, Process and Notate". The task is made
+only once the PDF is in the patient's chart, and is linked to the patient and the document. The box starts
+unticked for an insurance card. EOBs and prior authorizations keep their own task. The title and the group
+are in Settings > Chart Filer.

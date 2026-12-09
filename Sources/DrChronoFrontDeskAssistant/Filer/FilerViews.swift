@@ -190,6 +190,8 @@ struct ChartPickSheet: View {
     @State private var message = ""
     @State private var searching = false
     @State private var picked: PatientRecord?
+    /// Make the Front Office task once it is filed. On to start with, except for an insurance card.
+    @State private var wantsTask = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -223,11 +225,13 @@ struct ChartPickSheet: View {
                  ? "This document names more than one patient. This choice is for the one shown above; each of the others has its own line in the list. Every chart gets its own copy with the other patients' parts blacked out, as usual."
                  : "The whole document is filed in the chart you pick, with the usual label and task.")
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Create a DrChrono task for \(model.cfg.taskGroupName): \(model.cfg.manualTaskTitle)", isOn: $wantsTask)
+                .help("Made once the document is in the chart, and linked to the patient and the document. EOBs and prior authorizations get their usual task instead.")
             HStack {
                 Spacer()
                 Button("Cancel") { onDone() }.keyboardShortcut(.cancelAction)
                 Button(picked.map { "Save to \($0.first) \($0.last)'s Chart" } ?? "Save to Chart") {
-                    if let p = picked { model.file(item, to: p) }
+                    if let p = picked { model.file(item, to: p, task: wantsTask) }
                     onDone()
                 }
                 .buttonStyle(.borderedProminent)
@@ -235,7 +239,8 @@ struct ChartPickSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 620, height: 520)
+        .frame(width: 620, height: 550)
+        .onAppear { wantsTask = item.kind != DocKind.insuranceCard.label }
         .onAppear {
             // Start from the name printed on the document, when there is one.
             if let who = item.who, let name = who.components(separatedBy: ", born").first, !name.isEmpty {

@@ -151,6 +151,12 @@ struct FilerSettingsTab: View {
                             Text("Assign the tasks to the DrChrono user group")
                             TextField("Front Office", text: $model.cfg.taskGroupName).frame(width: 200)
                         }
+                        HStack {
+                            Text("Task for a PDF filed by hand from Not Filed")
+                            TextField("File, Process and Notate", text: $model.cfg.manualTaskTitle).frame(width: 260)
+                        }
+                        Text("Offered, already ticked, when you choose Save to a Chart on the Not Filed tab. It is made only once the PDF is in the patient's chart, and not for insurance cards unless you tick it.")
+                            .font(.caption).foregroundColor(.secondary)
                         Toggle("Open RetinaOC Assistant when I log in to this Mac", isOn: Binding(
                             get: { model.launchAtLogin },
                             set: { model.setLaunchAtLogin($0) }))

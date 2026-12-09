@@ -48,6 +48,8 @@ public struct Config: Codable, Equatable {
     public var createTasks = true
     /// The DrChrono user group that gets the task for every EOB and prior authorization.
     public var taskGroupName = "Front Office"
+    /// The title of the task made when a person files a PDF from Not Filed into a chart by hand.
+    public var manualTaskTitle = "File, Process and Notate"
     public var generalTags = ["scanned"]
 
     /// A folder both Macs can reach. Filed PDFs and PDFs that could not be filed are moved into it.
@@ -100,6 +102,7 @@ public struct Config: Codable, Equatable {
         testPatientID = try c.decodeIfPresent(Int.self, forKey: .testPatientID)
         createTasks = try c.decodeIfPresent(Bool.self, forKey: .createTasks) ?? true
         taskGroupName = try c.decodeIfPresent(String.self, forKey: .taskGroupName) ?? "Front Office"
+        manualTaskTitle = try c.decodeIfPresent(String.self, forKey: .manualTaskTitle) ?? "File, Process and Notate"
         generalTags = try c.decodeIfPresent([String].self, forKey: .generalTags) ?? ["scanned"]
         sharedFolder = try c.decodeIfPresent(String.self, forKey: .sharedFolder) ?? ""
         faxFolder = try c.decodeIfPresent(String.self, forKey: .faxFolder) ?? ""
