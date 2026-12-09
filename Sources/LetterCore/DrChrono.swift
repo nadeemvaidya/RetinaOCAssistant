@@ -59,7 +59,7 @@ public final class DrChrono: @unchecked Sendable {
                 throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             if (200..<300).contains(status) { return result.0 }
             throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
@@ -92,7 +92,7 @@ public final class DrChrono: @unchecked Sendable {
                 continue
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             if (200..<300).contains(status) { return }
             throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
@@ -146,7 +146,7 @@ public final class DrChrono: @unchecked Sendable {
                 continue
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             guard (200..<300).contains(status) else {
                 throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))

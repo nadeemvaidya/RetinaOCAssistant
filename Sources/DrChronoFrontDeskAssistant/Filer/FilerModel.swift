@@ -206,6 +206,36 @@ final class FilerModel: ObservableObject {
     }
 
     private var working = false
+
+    /// How many files are waiting in all (the ordinary queue and the held batch), for the window.
+    @Published var queued = 0
+
+    /// Takes every waiting file out of the queue without calling DrChrono, for when the queue itself is
+    /// what keeps tripping DrChrono's call limit. The files go to the Not Filed folder and are listed on
+    /// the Not Filed tab, where each can be filed later with Try again or Save to a Chart. A file that is
+    /// in the middle of being filed is left to finish.
+    func clearQueue() {
+        let keep = working ? 1 : 0
+        let out = Array(pending.dropFirst(keep)) + held
+        guard !out.isEmpty else { return }
+        pending = Array(pending.prefix(keep))
+        held = []
+        heldCount = 0
+        releasedNow = false
+        for f in out {
+            let folders = Folders(root: root(fax: f.fax), sharedPath: cfg.sharedFolder)
+            let sha = (try? Data(contentsOf: f.staged)).map { Pipeline.sha($0) }
+            let dest = Folders.move(f.staged, to: folders.notFiled ?? folders.root, as: f.name) ?? f.staged
+            if let s = sha { store.markDone("\(s)|unsuccessful", "1") }
+            store.add(ReviewItem(filePath: dest.path, originalName: f.name, kind: "Document",
+                                 reason: "taken out of the queue by hand before it was read; file it with Try again when DrChrono is answering",
+                                 patientID: nil, taskID: nil, sha: sha, unfiled: true, fromFax: f.fax))
+        }
+        queued = pending.count
+        append(.info, "\(out.count) waiting file(s) taken out of the queue by hand and moved to Not Filed")
+        refreshLists()
+    }
+
     private static func hourNow() -> Int { Calendar.current.component(.hour, from: Date()) }
 
     /// File the held batch now instead of waiting for the evening.
@@ -321,6 +351,7 @@ final class FilerModel: ObservableObject {
                 fromHeld = true
             }
             if held.isEmpty { releasedNow = false }
+            queued = pending.count + held.count
             if let next = pending.first {
                 status = "Working - \(pending.count + held.count) file(s) waiting"
                 working = true

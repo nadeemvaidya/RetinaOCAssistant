@@ -108,7 +108,7 @@ public final class DrChrono {
                 throw DCError.authRequired("DrChrono rejected the access token even after a refresh.")
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             if (200..<300).contains(status) { return (status, data) }
             throw DCError.http(status, label, String(String(data: data, encoding: .utf8)?.prefix(300) ?? ""))

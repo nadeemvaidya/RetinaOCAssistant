@@ -238,6 +238,10 @@ public actor TokenManager {
 
     /// A usable access token, refreshed first when it is about to expire.
     public func access() async throws -> String {
+        // DrChrono said to wait (429, from any part of the app): nothing is sent until the wait is over.
+        // Every call it would have refused counts against the allowance and keeps this Mac locked out.
+        let wait = waitSeconds()
+        if wait > 0 { throw DCError.rateLimited(wait) }
         guard let t = load() else { throw DCError.authRequired("The app is not signed in to DrChrono.") }
         if t.expiresAt.timeIntervalSinceNow < 300 { return try await refresh(ifStillUsing: t.access) }
         return t.access
@@ -270,6 +274,24 @@ public actor TokenManager {
     public func waitSeconds() -> Int {
         let until = UserDefaults.standard.double(forKey: Self.waitKey)
         return max(0, Int((until - Date().timeIntervalSince1970).rounded(.up)))
+    }
+
+    /// Any part of the app that gets a 429 from DrChrono reports it here, with the Retry-After it was
+    /// given (0 when none). Everything then stops calling DrChrono for that long: at least two minutes,
+    /// ten when DrChrono gave no time, at most an hour. Returns the seconds to wait.
+    @discardableResult
+    public func limited(retryAfter: Int) -> Int {
+        let seconds = min(max(retryAfter > 0 ? retryAfter : 600, 120), 3600)
+        let until = Date().timeIntervalSince1970 + Double(seconds)
+        if until > UserDefaults.standard.double(forKey: Self.waitKey) {
+            UserDefaults.standard.set(until, forKey: Self.waitKey)
+        }
+        return waitSeconds()
+    }
+
+    /// A person says the wait is over (they have checked, or switched to another DrChrono application).
+    public func clearWait() {
+        UserDefaults.standard.removeObject(forKey: Self.waitKey)
     }
 
     private func redeem(_ params: [String: String]) async throws -> String {

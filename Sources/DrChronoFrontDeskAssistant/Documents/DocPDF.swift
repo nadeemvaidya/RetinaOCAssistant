@@ -127,14 +127,17 @@ enum DocPDF {
         for doc in documents {
             for i in 0..<doc.pageCount {
                 guard let page = doc.page(at: i) else { continue }
-                let bounds = page.bounds(for: .mediaBox)
+                // The crop box is what a reader shows and prints. Some forms (the DMV's DL 62) sit on a
+                // sheet twice as wide and are cropped to the letter-size half; drawing the whole sheet
+                // put the form on the left half of a landscape page.
+                let bounds = page.bounds(for: .cropBox)
                 let sideways = page.rotation % 180 != 0
                 var box = CGRect(x: 0, y: 0, width: sideways ? bounds.height : bounds.width,
                                  height: sideways ? bounds.width : bounds.height)
                 guard box.width > 0, box.height > 0 else { continue }
                 ctx.beginPage(mediaBox: &box)
                 ctx.saveGState()
-                page.draw(with: .mediaBox, to: ctx)
+                page.draw(with: .cropBox, to: ctx)
                 ctx.restoreGState()
                 ctx.endPage()
                 pages += 1

@@ -113,7 +113,7 @@ final class DrchronoAPI {
                 throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             guard (200..<300).contains(status) else {
                 throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
@@ -158,7 +158,7 @@ final class DrchronoAPI {
                 throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
             }
             if status == 429 {
-                throw DCError.rateLimited(Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 600)
+                throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
             }
             guard (200..<300).contains(status) else {
                 throw DCError.http(status, "POST \(path)", String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))

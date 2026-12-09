@@ -475,3 +475,14 @@ ticked, to create a DrChrono task for the Front Office group: "File, Process and
 only once the PDF is in the patient's chart, and is linked to the patient and the document. The box starts
 unticked for an insurance card. EOBs and prior authorizations keep their own task. The title and the group
 are in Settings > Chart Filer.
+
+## When DrChrono's call limit is reached
+
+A 429 from DrChrono, to any part of the app, now stops every part of it from calling DrChrono until the wait
+is over: the time DrChrono gave, or ten minutes when it gave none (never less than two minutes, never more
+than an hour). Calling again sooner is refused, counts against the allowance and keeps the Mac locked out.
+Signing in with a different API application's client ID ends the wait, since it has its own allowance.
+
+**Clear Queue** in the Chart Filer window takes every waiting PDF (the ordinary queue and the held batch) out
+of the queue without calling DrChrono. Nothing is deleted: the PDFs move to the Not Filed folder and are
+listed on the Not Filed tab, to be filed later with Try again or Save to a Chart.

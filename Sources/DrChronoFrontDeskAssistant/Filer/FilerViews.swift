@@ -28,6 +28,7 @@ struct FilerWindow: View {
 // MARK: - Activity
 
 struct ActivityView: View {
+    @State private var confirmClear = false
     @EnvironmentObject var session: Session
     @EnvironmentObject var model: FilerModel
     @Environment(\.openWindow) private var openWindow
@@ -57,6 +58,10 @@ struct ActivityView: View {
                     Button("Start") { model.start() }
                 }
                 Text(model.status).foregroundColor(.secondary)
+                if model.queued > 0 {
+                    Button("Clear Queue") { confirmClear = true }
+                        .help("Take every waiting PDF out of the queue without calling DrChrono. They move to Not Filed, where each can be filed later.")
+                }
                 if model.heldCount > 0 {
                     if model.releasedNow {
                         Button("Hold Until Evening") { model.holdAgain() }
@@ -105,6 +110,12 @@ struct ActivityView: View {
             }
             Text("This list and the log file show DrChrono IDs, codes and amounts only - never names or dates of birth.")
                 .font(.caption).foregroundColor(.secondary)
+        }
+        .alert("Take \(model.queued) waiting PDF(s) out of the queue?", isPresented: $confirmClear) {
+            Button("Clear Queue", role: .destructive) { model.clearQueue() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Nothing is deleted and DrChrono is not called. The PDFs move to the Not Filed folder and are listed on the Not Filed tab, where each can be filed later with Try again or Save to a Chart.")
         }
     }
 }

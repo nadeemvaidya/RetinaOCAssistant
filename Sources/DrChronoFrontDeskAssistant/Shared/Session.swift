@@ -102,6 +102,9 @@ final class Session: ObservableObject {
         let sec = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         // If the Keychain will not take the new values the old ones would be sent instead, and DrChrono
         // would refuse them: say so rather than go on to a sign-in that cannot work.
+        // A different API application has its own call allowance: a wait left over from the old one
+        // does not apply to it.
+        if (secrets.get("client_id") ?? "") != id { await tokens.clearWait() }
         var saved = secrets.set("client_id", id)
         if !sec.isEmpty { saved = secrets.set("client_secret", sec) && saved }
         hasSecret = !(secrets.get("client_secret") ?? "").isEmpty
