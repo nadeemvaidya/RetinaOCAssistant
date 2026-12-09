@@ -106,6 +106,23 @@ struct FilerSettingsTab: View {
                     .padding(6)
                 }
 
+                GroupBox("Big uploads") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Hold several PDFs arriving together and file them after hours", isOn: $model.cfg.holdBatches)
+                        Text("A single PDF is filed straight away. A pile of them, or a pile left over when the app is opened, would use up DrChrono's hourly call allowance and lock every Mac out for hours. Held files are filed one at a time in the evening, with a rest between them. The Chart Filer window has a button to file them sooner.")
+                            .font(.caption).foregroundColor(.secondary)
+                        Stepper("Hold when more than \(model.cfg.batchOver) are waiting at once", value: $model.cfg.batchOver, in: 1...20)
+                            .disabled(!model.cfg.holdBatches)
+                        Stepper("File held PDFs from \(model.cfg.batchFrom):00", value: $model.cfg.batchFrom, in: 0...23)
+                            .disabled(!model.cfg.holdBatches)
+                        Stepper("until \(model.cfg.batchUntil):00 the next morning", value: $model.cfg.batchUntil, in: 0...23)
+                            .disabled(!model.cfg.holdBatches)
+                        Stepper("Rest \(model.cfg.batchGap) seconds between held PDFs", value: $model.cfg.batchGap, in: 5...600, step: 5)
+                            .disabled(!model.cfg.holdBatches)
+                    }
+                    .padding(6)
+                }
+
                 GroupBox("New patients") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle("Offer to make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)

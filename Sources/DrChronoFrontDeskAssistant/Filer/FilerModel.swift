@@ -43,6 +43,13 @@ final class FilerModel: ObservableObject {
     private var pipeline: Pipeline!
     private var loop: Task<Void, Never>?
     private var pending: [(staged: URL, name: String, fax: Bool)] = []
+    /// A big upload, kept back until after hours (or until someone presses File Now) and then filed slowly.
+    private var held: [(staged: URL, name: String, fax: Bool)] = []
+    /// How many files are being kept back, for the window.
+    @Published var heldCount = 0
+    /// Someone pressed File Now: the held files go ahead whatever the hour, still with a rest between them.
+    @Published var releasedNow = false
+    private var policy: BatchPolicy { BatchPolicy(cfg) }
     private var sizes: [String: Int] = [:]
     /// Files left in the watched folder for manual filing (path -> size and save time), so they are not picked up again.
     private var skipped: [String: String] = [:]
@@ -177,8 +184,41 @@ final class FilerModel: ObservableObject {
     private func look() {
         let fresh = stageAll()
         guard !fresh.isEmpty else { return }
-        pending += fresh
+        queue(fresh)
         activate()
+    }
+
+    /// One or two new files join the ordinary queue and are filed straight away. More than that at once
+    /// is a batch: all of it (and whatever was still waiting its turn) is held for after hours.
+    private func queue(_ fresh: [(staged: URL, name: String, fax: Bool)]) {
+        if policy.isBatch(waiting: pending.count, fresh: fresh.count) {
+            // The first of `pending` may be in the middle of being filed; it stays where it is.
+            let keep = working ? 1 : 0
+            let moved = Array(pending.dropFirst(keep)) + fresh
+            pending = Array(pending.prefix(keep))
+            held += moved
+            heldCount = held.count
+            append(.info, "\(moved.count) file(s) held as a batch" + (policy.open(hour: Self.hourNow()) || releasedNow
+                          ? "; filing them one at a time" : " until \(policy.startText)"))
+        } else {
+            pending += fresh
+        }
+    }
+
+    private var working = false
+    private static func hourNow() -> Int { Calendar.current.component(.hour, from: Date()) }
+
+    /// File the held batch now instead of waiting for the evening.
+    func fileHeldNow() {
+        guard !held.isEmpty else { return }
+        releasedNow = true
+        append(.info, "Held files released by hand")
+    }
+
+    /// Put the batch back on hold until the evening.
+    func holdAgain() {
+        releasedNow = false
+        if !held.isEmpty { append(.info, "Held files put back on hold until \(policy.startText)") }
     }
 
     private static func isFolder(_ path: String) -> Bool {
@@ -258,18 +298,46 @@ final class FilerModel: ObservableObject {
     }
 
     private func runLoop() async {
-        pending = leftovers()
-        if !pending.isEmpty {
-            append(.info, "\(pending.count) file(s) left from last time will be finished first")
+        pending = []
+        held = []
+        heldCount = 0
+        releasedNow = false
+        let left = leftovers()
+        if !left.isEmpty {
+            // A few leftovers are finished first; a pile of them is a batch and waits for the evening,
+            // so opening the app never sets off a burst of calls to DrChrono.
+            queue(left)
+            if !pending.isEmpty { append(.info, "\(pending.count) file(s) left from last time will be finished first") }
             activate()
         }
         while watching && !Task.isCancelled {
             look()
+            // Held files take a turn only when nothing ordinary is waiting, and only after hours or by hand.
+            var fromHeld = false
+            if pending.isEmpty, let next = held.first, policy.open(hour: Self.hourNow()) || releasedNow {
+                held.removeFirst()
+                heldCount = held.count
+                pending.append(next)
+                fromHeld = true
+            }
+            if held.isEmpty { releasedNow = false }
             if let next = pending.first {
-                status = "Working - \(pending.count) file(s) waiting"
+                status = "Working - \(pending.count + held.count) file(s) waiting"
+                working = true
                 let wait = await runOne(next.staged, next.name, fax: next.fax)
+                working = false
                 if wait == 0 {
                     if !pending.isEmpty { pending.removeFirst() }
+                    if fromHeld && !held.isEmpty {
+                        // A rest between the files of a batch, still picking up anything new.
+                        status = "Resting between held files - \(held.count) left"
+                        var rest = policy.gap
+                        while rest > 0 && watching && !Task.isCancelled && pending.isEmpty {
+                            try? await Task.sleep(nanoseconds: 3_000_000_000)
+                            rest -= 3
+                            look()
+                        }
+                    }
                 } else {
                     // Keep picking up new files while waiting, so nothing sits in the watched folders.
                     var left = wait
@@ -280,7 +348,8 @@ final class FilerModel: ObservableObject {
                     }
                 }
             } else {
-                status = cfg.testMode ? "Watching (TEST MODE)" : "Watching"
+                status = (cfg.testMode ? "Watching (TEST MODE)" : "Watching")
+                    + (held.isEmpty ? "" : " - \(held.count) file(s) held until \(policy.startText)")
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }

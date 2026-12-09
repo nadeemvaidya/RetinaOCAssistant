@@ -370,5 +370,30 @@ do {
 
 expect(Rx.badPatterns.isEmpty, "every search pattern compiled (bad: \(Rx.badPatterns))")
 
+// Holding big uploads until after hours
+do {
+    var c = Config()
+    let p = BatchPolicy(c)
+    expect(!p.isBatch(waiting: 0, fresh: 1) && !p.isBatch(waiting: 1, fresh: 1), "one or two files are filed straight away")
+    expect(p.isBatch(waiting: 0, fresh: 3) && p.isBatch(waiting: 2, fresh: 1), "more than two waiting is a batch")
+    expect(p.isBatch(waiting: 12, fresh: 0), "a pile left over at startup is a batch")
+    expect(!p.open(hour: 9) && !p.open(hour: 17) && p.open(hour: 18) && p.open(hour: 23) && p.open(hour: 0) && p.open(hour: 5) && !p.open(hour: 6),
+           "held files go from 6 PM to 6 AM")
+    expect(p.startText == "6:00 PM", "the start time in words")
+    c.batchFrom = 1; c.batchUntil = 5
+    let night = BatchPolicy(c)
+    expect(!night.open(hour: 0) && night.open(hour: 1) && night.open(hour: 4) && !night.open(hour: 5) && night.startText == "1:00 AM",
+           "a window that does not cross midnight")
+    c.batchFrom = 0; c.batchUntil = 0
+    expect(BatchPolicy(c).open(hour: 13) && BatchPolicy(c).startText == "12:00 AM", "the same hour at both ends means any time")
+    c = Config(); c.holdBatches = false
+    expect(!BatchPolicy(c).isBatch(waiting: 50, fresh: 50) && BatchPolicy(c).open(hour: 10), "switched off: nothing is held")
+    c = Config(); c.batchGap = 0; c.batchOver = 0
+    expect(BatchPolicy(c).gap == 5 && BatchPolicy(c).over == 1, "the rest and the limit are never zero")
+    let old = try! JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    expect(old.holdBatches && old.batchOver == 2 && old.batchFrom == 18 && old.batchUntil == 6 && old.batchGap == 45,
+           "settings saved by an earlier build get the defaults")
+}
+
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")
 exit(failures == 0 ? 0 : 1)

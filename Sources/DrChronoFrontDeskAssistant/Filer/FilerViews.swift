@@ -57,6 +57,15 @@ struct ActivityView: View {
                     Button("Start") { model.start() }
                 }
                 Text(model.status).foregroundColor(.secondary)
+                if model.heldCount > 0 {
+                    if model.releasedNow {
+                        Button("Hold Until Evening") { model.holdAgain() }
+                            .help("Stop filing the held files now and wait for the evening after all")
+                    } else {
+                        Button("File \(model.heldCount) Held Now") { model.fileHeldNow() }
+                            .help("File the held files now, one at a time with a rest between them, instead of waiting for the evening")
+                    }
+                }
                 Spacer()
                 if model.cfg.testMode {
                     Text("TEST MODE: only the test patient is written to")

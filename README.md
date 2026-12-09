@@ -458,3 +458,12 @@ could not be saved to the Keychain, quit and reopen it and choose Always Allow w
 If the message is about DrChrono's call limit (the token address answered 429), nothing is wrong with the
 sign-in: DrChrono has asked this Mac to wait. The app stops asking until the wait is over (ten minutes to an
 hour), because asking again only lengthens it. Leave it alone, then sign in or carry on.
+
+## Big uploads to Chart Filer
+
+One or two PDFs are filed as soon as they arrive. More than that waiting at once is a batch, and so is a pile
+left over when the app is opened: a batch is held and filed after hours (6 PM to 6 AM to start with), one PDF
+at a time with a rest between them, so it cannot use up DrChrono's hourly call allowance during clinic. A PDF
+that arrives by itself while a batch is held is still filed straight away. The Chart Filer window shows how
+many are held and has a **File Held Now** button; the hours, the size of a batch and the rest are in
+Settings > Chart Filer > Big uploads.

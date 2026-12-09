@@ -71,6 +71,16 @@ public struct Config: Codable, Equatable {
     public var googlePort = 8766
     /// Make a chart for a referral whose patient is not in DrChrono, when it gives a name, date of birth and sex.
     public var createNewPatients = true
+    /// Several PDFs arriving together (or left over when the app starts) are held and filed after hours,
+    /// slowly, so a big upload does not use up DrChrono's call allowance during clinic.
+    public var holdBatches = true
+    /// More files than this waiting at once count as a batch. One or two are filed straight away.
+    public var batchOver = 2
+    /// Batches are filed from this hour (24-hour clock) until `batchUntil` the next morning.
+    public var batchFrom = 18
+    public var batchUntil = 6
+    /// Seconds to rest between the files of a batch.
+    public var batchGap = 45
     /// Email the new patient how to book, when the document gives their email and nobody could be a duplicate.
     public var emailNewPatients = true
     /// Neither names the patient.
@@ -103,6 +113,11 @@ public struct Config: Codable, Equatable {
         faxTestNumber = try c.decodeIfPresent(String.self, forKey: .faxTestNumber) ?? ""
         googlePort = try c.decodeIfPresent(Int.self, forKey: .googlePort) ?? 8766
         createNewPatients = try c.decodeIfPresent(Bool.self, forKey: .createNewPatients) ?? true
+        holdBatches = try c.decodeIfPresent(Bool.self, forKey: .holdBatches) ?? true
+        batchOver = try c.decodeIfPresent(Int.self, forKey: .batchOver) ?? 2
+        batchFrom = try c.decodeIfPresent(Int.self, forKey: .batchFrom) ?? 18
+        batchUntil = try c.decodeIfPresent(Int.self, forKey: .batchUntil) ?? 6
+        batchGap = try c.decodeIfPresent(Int.self, forKey: .batchGap) ?? 45
         emailNewPatients = try c.decodeIfPresent(Bool.self, forKey: .emailNewPatients) ?? true
         newPatientSubject = try c.decodeIfPresent(String.self, forKey: .newPatientSubject) ?? "Your referral to Retina Orange County"
         newPatientBody = try c.decodeIfPresent(String.self, forKey: .newPatientBody) ?? Config().newPatientBody
@@ -326,5 +341,42 @@ public enum AppPaths {
         let dir = support.appendingPathComponent("Processing", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+}
+
+// MARK: - Holding big uploads until after hours
+
+/// Decides whether waiting PDFs are filed now or held for the evening.
+public struct BatchPolicy: Equatable, Sendable {
+    public var enabled: Bool
+    public var over: Int
+    public var from: Int
+    public var until: Int
+    public var gap: Int
+
+    public init(_ cfg: Config) {
+        enabled = cfg.holdBatches
+        over = max(1, cfg.batchOver)
+        from = min(max(cfg.batchFrom, 0), 23)
+        until = min(max(cfg.batchUntil, 0), 23)
+        gap = min(max(cfg.batchGap, 5), 600)
+    }
+
+    /// `waiting` files in the ordinary queue plus `fresh` ones that just arrived: are they a batch?
+    public func isBatch(waiting: Int, fresh: Int) -> Bool {
+        enabled && waiting + fresh > over
+    }
+
+    /// Whether held files may be filed at this hour (0-23). The window may run past midnight (18 to 6);
+    /// the same hour for both ends means any time.
+    public func open(hour: Int) -> Bool {
+        if !enabled || from == until { return true }
+        return from < until ? (hour >= from && hour < until) : (hour >= from || hour < until)
+    }
+
+    /// "6:00 PM" - when held files start.
+    public var startText: String {
+        let h = from % 12 == 0 ? 12 : from % 12
+        return "\(h):00 \(from < 12 ? "AM" : "PM")"
     }
 }
