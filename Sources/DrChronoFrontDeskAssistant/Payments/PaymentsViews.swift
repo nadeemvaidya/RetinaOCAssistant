@@ -80,8 +80,14 @@ struct VerifyRow: View {
                     Text(paymentTime(entry.createdAt))
                     Text(entry.paidWith).foregroundColor(.secondary)
                     Spacer()
-                    Button(entry.suggestedName.isEmpty ? "Choose Patient…" : "Review and Post…") { onAssign() }
-                        .buttonStyle(.borderedProminent)
+                    if entry.state == .waiting {
+                        Button("Post Without a Code") { postNow() }
+                            .help("Posts it on the visit now, without a billing line. DrChrono will show it as unallocated on that visit.")
+                        Button("Change…") { onAssign() }
+                    } else {
+                        Button(entry.suggestedName.isEmpty ? "Choose Patient…" : "Review and Post…") { onAssign() }
+                            .buttonStyle(.borderedProminent)
+                    }
                     Button("Not a Patient Payment") { payments.dismiss(entry.id) }
                         .help("Sets it aside. Use this too when the payment was already entered in DrChrono by hand. It can be undone.")
                 }
@@ -91,9 +97,19 @@ struct VerifyRow: View {
                 if !entry.suggestedName.isEmpty {
                     Text("Likely patient: \(entry.suggestedName)").font(.callout)
                 }
-                Text(entry.reason).font(.caption).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(entry.reason).font(.caption).foregroundColor(entry.state == .waiting ? .secondary : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(4)
+        }
+    }
+
+    /// A waiting payment, posted on its visit straight away with no billing line.
+    private func postNow() {
+        guard let pid = entry.patient, let visit = entry.appointment else { return }
+        Task {
+            guard let patient = await payments.patientByID(pid) else { return }
+            await payments.post(entry.id, patient: patient, appointment: visit, auto: false, withoutLine: true)
         }
     }
 }
@@ -108,7 +124,8 @@ struct DoneRow: View {
             Text(paymentTime(entry.createdAt)).frame(width: 130, alignment: .leading)
             if entry.state == .posted {
                 Text(entry.patientName)
-                Text(entry.appointment == nil ? "on account" : "on a visit").foregroundColor(.secondary)
+                Text(entry.appointment == nil ? "on account" : entry.lineCode.map { "on \($0)" } ?? "on a visit, no code")
+                    .foregroundColor(.secondary)
                 Text(entry.auto ? "posted automatically" : "posted by hand").font(.caption).foregroundColor(.secondary)
             } else {
                 Text("Set aside").foregroundColor(.secondary)

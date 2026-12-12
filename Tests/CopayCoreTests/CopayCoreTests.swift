@@ -366,4 +366,22 @@ final class CopayCoreTests: XCTestCase {
                                                typeNames: [5: "Copay Assistance"]))
         XCTAssertFalse(CopayAssistance.flagged(patient: ["first_name": "Pat"]))
     }
+
+    func testPaymentGoesOnTheExamLine() {
+        XCTAssertTrue(PaymentLine.isExam("99214"))
+        XCTAssertTrue(PaymentLine.isExam("92014"))
+        XCTAssertTrue(PaymentLine.isExam("99204"))
+        XCTAssertFalse(PaymentLine.isExam("92134"))
+        XCTAssertFalse(PaymentLine.isExam("67028"))
+        XCTAssertFalse(PaymentLine.isExam("J0178"))
+        XCTAssertFalse(PaymentLine.isExam("99024"))
+        let visit = [VisitLine(id: 1, code: "J0178", balanceCents: 0), VisitLine(id: 2, code: "67028", balanceCents: 4000),
+                     VisitLine(id: 3, code: "92134", balanceCents: 0), VisitLine(id: 4, code: "99214", balanceCents: 0)]
+        XCTAssertEqual(PaymentLine.choose(visit)?.id, 4, "the exam, whatever the other lines owe")
+        XCTAssertEqual(PaymentLine.choose(Array(visit.prefix(3)))?.id, 2, "no exam: the line owed most on")
+        XCTAssertEqual(PaymentLine.choose([VisitLine(id: 1, code: "J0178", balanceCents: 0),
+                                           VisitLine(id: 3, code: "92134", balanceCents: 0)])?.id, 3, "no exam, nothing owed: not the drug")
+        XCTAssertEqual(PaymentLine.choose([VisitLine(id: 1, code: "J0178", balanceCents: 0)])?.id, 1, "only a drug line")
+        XCTAssertNil(PaymentLine.choose([]), "no lines yet: wait")
+    }
 }

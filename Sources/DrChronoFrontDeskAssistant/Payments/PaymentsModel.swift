@@ -27,7 +27,9 @@ struct PaymentsConfig: Codable, Equatable {
 
 /// What the app knows about one Square payment and what became of it.
 struct PaymentEntry: Codable, Identifiable, Equatable {
-    enum State: String, Codable { case verify, posted, dismissed, unknown }
+    /// `waiting`: whose it is and which visit it pays are settled, but the visit has no billing lines yet;
+    /// it is posted, on the exam line, once the codes are in.
+    enum State: String, Codable { case verify, posted, dismissed, unknown, waiting }
 
     /// Square's payment ID. It is written into DrChrono as the payment's trace number.
     var id: String
@@ -50,6 +52,11 @@ struct PaymentEntry: Codable, Identifiable, Equatable {
     var drchronoID: Int?
     var postedAt: Date?
     var auto: Bool
+    /// When a waiting payment's visit was last looked at for billing lines, and when the wait began.
+    var checkedAt: Date?
+    var waitingSince: Date?
+    /// The code of the billing line the payment was put on.
+    var lineCode: String?
 
     var dollars: String { String(format: "$%d.%02d", cents / 100, abs(cents) % 100) }
 }
@@ -89,7 +96,7 @@ final class PaymentsModel: ObservableObject {
         session.onSignedOut.append { [weak self] in self?.loop?.cancel() }
     }
 
-    var toVerify: [PaymentEntry] { entries.filter { $0.state == .verify || $0.state == .unknown } }
+    var toVerify: [PaymentEntry] { entries.filter { $0.state == .verify || $0.state == .unknown || $0.state == .waiting } }
     var done: [PaymentEntry] { entries.filter { $0.state == .posted || $0.state == .dismissed } }
 
     // MARK: - Saving
@@ -172,6 +179,7 @@ final class PaymentsModel: ObservableObject {
                 await take(payment, square: square)
                 saveLedger()
             }
+            await retryWaiting()
             config.lastSync = now
             write(try? encoder().encode(config), to: Self.configFile)
             let waiting = toVerify.count
@@ -304,6 +312,13 @@ final class PaymentsModel: ObservableObject {
         return out
     }
 
+    /// A patient by DrChrono ID, from what was already read when possible.
+    func patientByID(_ id: Int) async -> PaymentPatient? {
+        if let hit = patientCache[id] { return hit }
+        guard let row = try? await api.get("/api/patients/\(id)") as? [String: Any] else { return nil }
+        return patient(from: row)
+    }
+
     /// A typed name, as "first last" or "last, first".
     func search(_ text: String) async -> [PaymentPatient] {
         guard let name = PaymentMatcher.split(text) else { return [] }
@@ -318,11 +333,60 @@ final class PaymentsModel: ObservableObject {
         saveLedger()
     }
 
+    /// The billing lines of a visit.
+    private func lines(appointment: Int) async throws -> [VisitLine] {
+        try await api.getAll("/api/line_items", query: ["appointment": String(appointment)]).compactMap { row in
+            guard let id = J.int(row["id"]) else { return nil }
+            return VisitLine(id: id, code: J.str(row["code"]), balanceCents: Int((Self.number(row["balance_pt"]) * 100).rounded()))
+        }
+    }
+
+    /// Payments waiting for their visit's codes are looked at again, each at most every half hour so the
+    /// checks stay well inside DrChrono's call allowance. After a week without codes a person is asked.
+    private func retryWaiting() async {
+        let now = Date()
+        for e in entries where e.state == .waiting {
+            guard let pid = e.patient, let visit = e.appointment else {
+                update(e.id) { $0.state = .verify; $0.reason = "choose the patient and the visit again" }
+                continue
+            }
+            if now.timeIntervalSince(e.waitingSince ?? now) > 7 * 86_400 {
+                update(e.id) {
+                    $0.state = .verify; $0.suggested = pid; $0.suggestedName = $0.patientName
+                    $0.reason = "The visit still has no billing codes after a week. Post it by hand."
+                }
+                continue
+            }
+            if let last = e.checkedAt, now.timeIntervalSince(last) < 1800 { continue }
+            var p = patientCache[pid]
+            if p == nil, let row = try? await api.get("/api/patients/\(pid)") as? [String: Any] { p = patient(from: row) }
+            guard let found = p else { continue }
+            await post(e.id, patient: found, appointment: visit, auto: e.auto)
+        }
+    }
+
     /// Records a Square payment in DrChrono, on an appointment or (appointment nil) on the patient's account.
     /// Looks first for a payment already carrying this Square ID, so the same payment is never entered twice.
-    func post(_ id: String, patient: PaymentPatient, appointment: Int?, auto: Bool) async {
+    /// On an appointment the whole amount goes on one billing line (the exam: see `PaymentLine.choose`), so
+    /// DrChrono does not show it as unallocated. A visit with no lines yet makes the payment wait for them,
+    /// unless `withoutLine` says to post it on the visit as it is.
+    func post(_ id: String, patient: PaymentPatient, appointment: Int?, auto: Bool, withoutLine: Bool = false) async {
         guard let entry = entries.first(where: { $0.id == id }), entry.state != .posted, entry.cents > 0 else { return }
         do {
+            var line: VisitLine?
+            if let visit = appointment, !withoutLine {
+                line = PaymentLine.choose(try await lines(appointment: visit))
+                if line == nil {
+                    update(id) {
+                        if $0.state != .waiting { $0.waitingSince = Date() }
+                        $0.state = .waiting; $0.checkedAt = Date(); $0.auto = auto
+                        $0.patient = patient.id; $0.patientName = patient.name; $0.appointment = visit
+                        $0.suggested = patient.id; $0.suggestedName = patient.name
+                        $0.reason = "Waiting for the visit's billing codes. It will be posted on the exam line for \(patient.name) once they are entered."
+                    }
+                    return
+                }
+            }
             let existing = try await api.getAll("/api/patient_payments", query: ["patient": String(patient.id), "since": entry.day])
             if let same = existing.first(where: { J.str($0["trace_number"]) == id }) {
                 update(id) {
@@ -349,11 +413,13 @@ final class PaymentsModel: ObservableObject {
                                        "payment_method": entry.method, "trace_number": id, "received_date": entry.day,
                                        "notes": "Square payment \(entry.receipt.isEmpty ? id : entry.receipt), \(entry.paidWith). Entered by RetinaOC Assistant."]
             if let a = appointment { body["appointment"] = a }
+            if let l = line { body["line_item"] = l.id }
             if let d = patient.doctor { body["doctor"] = d }
             let made = try await api.post("/api/patient_payments", json: body)
             update(id) {
                 $0.state = .posted; $0.patient = patient.id; $0.patientName = patient.name; $0.appointment = appointment
                 $0.drchronoID = J.int(made["id"]); $0.postedAt = Date(); $0.auto = auto
+                $0.lineCode = line?.code
                 if !auto { $0.reason = "posted by hand" }
             }
         } catch is DrchronoAPI.NoAnswer {
@@ -362,9 +428,17 @@ final class PaymentsModel: ObservableObject {
                 $0.reason = "DrChrono did not answer when this was posted for \(patient.name). It may or may not be there. Post it again: the app looks for it first and will not enter it twice."
             }
         } catch {
+            // A payment that was only waiting for codes keeps waiting when DrChrono asks the app to slow
+            // down; any other failure is shown to a person.
+            var slowDown = false
+            if let e = error as? DCError, case .rateLimited = e { slowDown = true }
             update(id) {
-                $0.state = .verify; $0.suggested = patient.id; $0.suggestedName = patient.name
-                $0.reason = "Not posted: " + session.describe(error)
+                if $0.state == .waiting && slowDown {
+                    $0.checkedAt = Date()
+                } else {
+                    $0.state = .verify; $0.suggested = patient.id; $0.suggestedName = patient.name
+                    $0.reason = "Not posted: " + session.describe(error)
+                }
             }
         }
     }

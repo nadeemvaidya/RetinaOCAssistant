@@ -285,3 +285,37 @@ public enum PaymentMatcher {
             .sorted { $0.day != $1.day ? $0.day > $1.day : $0.appointment > $1.appointment }
     }
 }
+
+// MARK: - Which billing line a payment goes on
+
+/// One billing line of a visit, as /api/line_items returns it.
+public struct VisitLine: Equatable, Sendable {
+    public var id: Int
+    public var code: String
+    /// What the patient still owes on this line, in cents.
+    public var balanceCents: Int
+    public init(id: Int, code: String, balanceCents: Int) { self.id = id; self.code = code; self.balanceCents = balanceCents }
+}
+
+public enum PaymentLine {
+    /// Office visits and eye exams: 99202-99215, consultations 99241-99245, and 92002 / 92004 / 92012 / 92014.
+    public static func isExam(_ code: String) -> Bool {
+        let c = code.trimmingCharacters(in: .whitespaces)
+        guard c.count == 5, let n = Int(c) else { return false }
+        return (99202...99215).contains(n) || (99241...99245).contains(n) || [92002, 92004, 92012, 92014].contains(n)
+    }
+
+    private static func isDrug(_ code: String) -> Bool {
+        let c = code.trimmingCharacters(in: .whitespaces).uppercased()
+        return c.count == 5 && (c.hasPrefix("J") || c.hasPrefix("Q")) && c.dropFirst().allSatisfy { $0.isNumber }
+    }
+
+    /// The line a patient's payment for the visit is put on: the exam. A visit with no exam on it (an
+    /// injection-only visit, say) takes the line the patient owes most on, else its first line that is
+    /// not a drug, else its first line. nil when the visit has no lines yet.
+    public static func choose(_ lines: [VisitLine]) -> VisitLine? {
+        if let exam = lines.first(where: { isExam($0.code) }) { return exam }
+        if let owed = lines.filter({ $0.balanceCents > 0 }).max(by: { $0.balanceCents < $1.balanceCents }) { return owed }
+        return lines.first(where: { !isDrug($0.code) }) ?? lines.first
+    }
+}

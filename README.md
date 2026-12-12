@@ -486,3 +486,12 @@ Signing in with a different API application's client ID ends the wait, since it 
 **Clear Queue** in the Chart Filer window takes every waiting PDF (the ordinary queue and the held batch) out
 of the queue without calling DrChrono. Nothing is deleted: the PDFs move to the Not Filed folder and are
 listed on the Not Filed tab, to be filed later with Try again or Save to a Chart.
+
+## Which billing line a Square payment goes on
+
+A payment posted on a visit is put, whole, on one billing line so DrChrono does not show it as unallocated:
+the exam (99202-99215, 99241-99245, 92002, 92004, 92012, 92014). A visit with no exam on it takes the line
+the patient owes most on, else its first line that is not a drug. If the visit has no billing codes yet, the
+payment waits: it is listed under To verify as "Waiting for the visit's billing codes", checked again every
+half hour, and posted once the codes are in. **Post Without a Code** posts it on the visit straight away
+(unallocated). After a week without codes it is handed back to a person.
