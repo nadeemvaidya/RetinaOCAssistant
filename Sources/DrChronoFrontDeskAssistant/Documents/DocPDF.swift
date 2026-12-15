@@ -11,7 +11,9 @@ import UniformTypeIdentifiers
 struct EditablePDF: NSViewRepresentable {
     let id: UUID
     let data: Data
-    let register: (@escaping () -> Data?) -> Void
+    /// Hands back a way to get the PDF as it stands on screen: `true` for one plain PDF, `false` for the
+    /// PDF with its boxes still fillable.
+    let register: (@escaping (Bool) -> Data?) -> Void
 
     final class Coordinator {
         var shown: UUID?
@@ -34,10 +36,11 @@ struct EditablePDF: NSViewRepresentable {
     private func load(_ view: PDFView, _ coordinator: Coordinator) {
         view.document = PDFDocument(data: data)
         coordinator.shown = id
-        register { [weak view] in
+        register { [weak view] plain in
             // Leaving the box being typed in puts its text into the document.
             view?.window?.makeFirstResponder(nil)
-            return view?.document.flatMap { DocPDF.finished(document: $0) }
+            guard let document = view?.document else { return nil }
+            return plain ? DocPDF.finished(document: document) : document.dataRepresentation()
         }
     }
 }

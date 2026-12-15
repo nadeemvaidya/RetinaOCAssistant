@@ -63,8 +63,11 @@ public struct DocumentType: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// A plain file name for this kind: "Work Excuse" -> "WorkExcuse.pdf". Never holds a patient's name.
-    public var fileName: String {
-        let plain = title.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    public var fileName: String { fileName(adding: "") }
+
+    /// "SurgicalPacketPhysicianForms.pdf" for adding "Physician Forms".
+    public func fileName(adding more: String) -> String {
+        let plain = (title + more).filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
         return (plain.isEmpty ? "Document" : plain) + ".pdf"
     }
 }
@@ -473,9 +476,13 @@ public struct TemplateFile: Codable, Identifiable, Equatable, Sendable {
     /// The entry of the picker's list (a surgery center, an insurer) this form belongs to; nil = every
     /// entry that has no forms of its own.
     public var choiceID: UUID?
+    /// A form the physician works on later (kept fillable when saved), rather than one for the patient.
+    /// Each surgery center can have both; they are filled and shown as two separate PDFs.
+    public var forPhysician = false
 
-    public init(label: String, file: String, mapping: [String: String] = [:], choiceID: UUID? = nil) {
+    public init(label: String, file: String, mapping: [String: String] = [:], choiceID: UUID? = nil, forPhysician: Bool = false) {
         self.label = label; self.file = file; self.mapping = mapping; self.choiceID = choiceID
+        self.forPhysician = forPhysician
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -484,6 +491,7 @@ public struct TemplateFile: Codable, Identifiable, Equatable, Sendable {
         file = try c.decodeIfPresent(String.self, forKey: .file) ?? ""
         mapping = try c.decodeIfPresent([String: String].self, forKey: .mapping) ?? [:]
         choiceID = try c.decodeIfPresent(UUID.self, forKey: .choiceID)
+        forPhysician = try c.decodeIfPresent(Bool.self, forKey: .forPhysician) ?? false
     }
 
     /// What to put in each field of this form.
@@ -580,6 +588,17 @@ public struct DocSettings: Codable, Equatable, Sendable {
         guard let c = choice else { return general }
         let own = list.filter { owner(of: $0, type: type)?.id == c.id }
         return own.isEmpty ? general : own
+    }
+
+    /// The patient's forms or the physician's forms of `forms(for:choice:)`.
+    public func forms(for type: String, choice: FormChoice?, physician: Bool) -> [TemplateFile] {
+        forms(for: type, choice: choice).filter { $0.forPhysician == physician }
+    }
+
+    /// Whether a choice (a surgery center) has forms of both kinds, so the person is asked which to see.
+    public func hasBothKinds(for type: String, choice: FormChoice?) -> Bool {
+        let all = forms(for: type, choice: choice)
+        return all.contains { $0.forPhysician } && all.contains { !$0.forPhysician }
     }
 
     /// The first of `forms(for:choice:)`.

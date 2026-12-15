@@ -495,3 +495,12 @@ the patient owes most on, else its first line that is not a drug. If the visit h
 payment waits: it is listed under To verify as "Waiting for the visit's billing codes", checked again every
 half hour, and posted once the codes are in. **Post Without a Code** posts it on the visit straight away
 (unallocated). After a week without codes it is handed back to a person.
+
+## Patient forms and physician forms for a surgery center
+
+Each form added under a surgery center in Settings > Documents is marked **Patient form** or **Physician
+form**. When a center has both, the Surgical Packet window shows a switch between the two sets; each is
+filled with the patient's details and is its own PDF. Patient forms are printed or emailed as before.
+For physician forms, Save to PDF keeps the boxes fillable (with whatever has been typed so far) so the file
+can be finished later in Preview or Acrobat; the file is named SurgicalPacketPhysicianForms.pdf. A center
+with forms of one kind only works as before.

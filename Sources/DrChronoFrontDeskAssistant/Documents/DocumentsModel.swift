@@ -31,6 +31,8 @@ struct OutputJob: Identifiable {
     var faxPDF: Data?
     /// Where this kind of form is sent (Settings > Documents), by fax or by email; nil when nowhere is set.
     var sendTo: FormChoice?
+    /// The physician's forms: Save to PDF keeps the boxes fillable, to be worked on later.
+    var physician = false
 }
 
 /// A scan from the patient's chart, ready to print or send.
@@ -69,7 +71,9 @@ final class DocumentsModel: ObservableObject {
     @Published var faxed = false
     @Published var sentToPlace = false
     /// Set by the preview on screen: gives the PDF with whatever has been typed into its boxes.
-    var livePDF: (() -> Data?)?
+    /// Asked with `true` for one plain PDF (what is typed made part of the pages), `false` for the PDF
+    /// with its boxes still fillable.
+    var livePDF: ((Bool) -> Data?)?
 
     let session: Session
     let letters: LettersModel
@@ -298,9 +302,14 @@ final class DocumentsModel: ObservableObject {
         finish(render(forPatient), faxTo: primary.contact, faxPDF: render(fax))
     }
 
-    func makeForm(choice: FormChoice?) {
+    /// `physician`: the physician's forms of the choice rather than the patient's. A choice with forms of
+    /// one kind only shows those, whichever is asked for.
+    func makeForm(choice: FormChoice?, physician: Bool = false) {
         guard let t = target, let p = patient else { return }
-        let forms = settings.forms(for: t.type.id, choice: choice)
+        let both = settings.hasBothKinds(for: t.type.id, choice: choice)
+        let forms = both ? settings.forms(for: t.type.id, choice: choice, physician: physician)
+                         : settings.forms(for: t.type.id, choice: choice)
+        let forPhysician = !forms.isEmpty && forms.allSatisfy { $0.forPhysician }
         let variables = FormVariables.values(patient: p, visitDay: t.day, today: Date(), doctorName: doctorName,
                                              practiceName: letters.cfg.letter.practiceName, practiceLines: practiceLines,
                                              vision: vision, choice: choice)
@@ -315,6 +324,7 @@ final class DocumentsModel: ObservableObject {
             return
         }
         finish(filled.count == 1 ? filled[0] : DocPDF.joinEditable(filled), sendTo: place)
+        job?.physician = forPhysician
         if job != nil && forms.allSatisfy({ $0.mapping.isEmpty }) {
             notes = [OutputNote(text: "This PDF has no fillable fields matched to the patient's details, so it is shown as it is. Match its fields in Settings > Documents.")]
         }
@@ -357,7 +367,7 @@ final class DocumentsModel: ObservableObject {
     /// The PDF as it stands, with anything typed into its boxes on screen made part of the pages, so
     /// that what is printed, saved, sent and filed is one plain PDF that any program can open.
     private func current(_ j: OutputJob) -> Data {
-        if let edited = livePDF?(), edited.count > 200 { return edited }
+        if let edited = livePDF?(true), edited.count > 200 { return edited }
         return DocPDF.finished(j.pdf)
     }
 
@@ -377,6 +387,14 @@ final class DocumentsModel: ObservableObject {
 
     func savePDF() {
         guard let j = job else { return }
+        if j.physician {
+            // Kept fillable, with what has been typed so far, so it can be finished later in Preview or Acrobat.
+            let fillable = livePDF?(false).flatMap { $0.count > 200 ? $0 : nil } ?? j.pdf
+            if let url = DocPDF.save(fillable, suggestedName: j.type.fileName(adding: " Physician Forms")) {
+                say("Saved as \(url.lastPathComponent). Its boxes can still be filled in.")
+            }
+            return
+        }
         if let url = DocPDF.save(current(j), suggestedName: j.type.fileName) { say("Saved as \(url.lastPathComponent).") }
     }
 

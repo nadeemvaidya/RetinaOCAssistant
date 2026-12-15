@@ -158,6 +158,29 @@ func documentChecks() {
     same(FormVariables.guess(field: "Consent to read"), "procedure", "guess the consent box")
     expect(FormVariables.guess(field: "Procedure Date") != "procedure", "a procedure date is not the procedure")
 
+    do {
+        var ds = DocSettings()
+        let center = FormChoice(name: "Hoag Surgery Center")
+        let other = FormChoice(name: "Mission")
+        ds.choices["surgical-packet"] = [center, other]
+        ds.templates["surgical-packet"] = [
+            TemplateFile(label: "Consent", file: "a.pdf", choiceID: center.id),
+            TemplateFile(label: "Orders", file: "b.pdf", choiceID: center.id, forPhysician: true),
+            TemplateFile(label: "History", file: "c.pdf", choiceID: center.id),
+            TemplateFile(label: "Only one", file: "d.pdf", choiceID: other.id),
+        ]
+        same(ds.forms(for: "surgical-packet", choice: center, physician: false).map { $0.file }, ["a.pdf", "c.pdf"], "the patient's forms of a center")
+        same(ds.forms(for: "surgical-packet", choice: center, physician: true).map { $0.file }, ["b.pdf"], "the physician's forms of a center")
+        expect(ds.hasBothKinds(for: "surgical-packet", choice: center), "a center with both kinds offers the choice")
+        expect(!ds.hasBothKinds(for: "surgical-packet", choice: other), "a center with one kind does not")
+        let back = try! JSONDecoder().decode(DocSettings.self, from: JSONEncoder().encode(ds))
+        same(back.forms(for: "surgical-packet", choice: center, physician: true).map { $0.file }, ["b.pdf"], "the kind is kept when settings are saved")
+        let old = try! JSONDecoder().decode(TemplateFile.self, from: Data("{\"label\":\"x\",\"file\":\"x.pdf\"}".utf8))
+        expect(!old.forPhysician, "forms added before this are patient forms")
+        same(DocumentCatalog.builtIn.first { $0.id == "surgical-packet" }?.fileName(adding: " Physician Forms"),
+             "SurgicalPacketPhysicianForms.pdf", "the physician's file has its own name")
+    }
+
     same(ChartImages.terms(" OCT Mac, OCT RNFL ;; "), ["OCT Mac", "OCT RNFL"], "image names split")
     let wanted = ChartImages.terms("OCT Mac, OCT RNFL")
     expect(ChartImages.matches("OCT Macula OU", terms: wanted), "OCT Macula matches OCT Mac")

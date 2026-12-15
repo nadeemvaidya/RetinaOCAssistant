@@ -95,7 +95,7 @@ struct DocumentsSettingsTab: View {
     private func formRows(_ type: DocumentType, choice: FormChoice?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(forms(type.id, choice: choice), id: \.wrappedValue.id) { t in
-                TemplateRow(template: t,
+                TemplateRow(template: t, kinds: type.id == "surgical-packet",
                             onFields: { mapping = MappingTarget(id: t.wrappedValue.id, type: type.id) },
                             onRemove: { templates(type.id).wrappedValue.removeAll { $0.id == t.wrappedValue.id } })
             }
@@ -228,6 +228,8 @@ struct DocumentsSettingsTab: View {
 /// One PDF form in a kind's list.
 struct TemplateRow: View {
     @Binding var template: TemplateFile
+    /// Offer the choice between a patient form and a physician form (surgery centers).
+    var kinds = false
     let onFields: () -> Void
     let onRemove: () -> Void
 
@@ -235,6 +237,15 @@ struct TemplateRow: View {
         HStack {
             Image(systemName: "doc")
             TextField("Name of this form", text: $template.label)
+            if kinds {
+                Picker("", selection: $template.forPhysician) {
+                    Text("Patient form").tag(false)
+                    Text("Physician form").tag(true)
+                }
+                .labelsHidden()
+                .frame(width: 150)
+                .help("Patient forms are printed or emailed to the patient. Physician forms are shown as a second PDF and stay fillable when saved.")
+            }
             Text("\(template.mapping.count) fields filled").font(.caption).foregroundColor(.secondary)
             Button("Fields…") { onFields() }
             Button("Remove") { onRemove() }

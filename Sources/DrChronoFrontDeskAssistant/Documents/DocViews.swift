@@ -148,6 +148,8 @@ struct DocSheet: View {
 
     // A form with a picker
     @State private var choiceID: UUID?
+    /// Which of a surgery center's two sets is on screen: the patient's forms or the physician's.
+    @State private var physician = false
     // Handouts
     @State private var handouts: Set<UUID> = []
     // Images
@@ -261,7 +263,21 @@ struct DocSheet: View {
                     ForEach(choices) { c in Text(c.name).tag(UUID?.some(c.id)) }
                 }
                 .onChange(of: choiceID) { id in
+                    physician = false
                     if let c = choices.first(where: { $0.id == id }) { docs.makeForm(choice: c) }
+                }
+                if let c = choices.first(where: { $0.id == choiceID }), docs.settings.hasBothKinds(for: target.type.id, choice: c) {
+                    Picker("Forms", selection: $physician) {
+                        Text("Patient forms").tag(false)
+                        Text("Physician forms").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .onChange(of: physician) { which in docs.makeForm(choice: c, physician: which) }
+                    Text(physician
+                         ? "Save to PDF keeps these fillable, with what you have typed, to finish later. Print and Email send them as they stand."
+                         : "Print or email these to the patient, then switch to Physician forms. What you typed here is not carried over when you switch, so print or send first.")
+                        .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
