@@ -242,6 +242,15 @@ public actor TokenManager {
         // Every call it would have refused counts against the allowance and keeps this Mac locked out.
         let wait = waitSeconds()
         if wait > 0 { throw DCError.rateLimited(wait) }
+        // Every part of the app asks here before each call, so this is where calls are spaced out and
+        // counted against the hour's allowance (see CallPacer).
+        switch takeTurn() {
+        case .wait(let seconds):
+            block(seconds)
+            throw DCError.rateLimited(seconds)
+        case .go(let after):
+            if after > 0 { try await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000)) }
+        }
         guard let t = load() else { throw DCError.authRequired("The app is not signed in to DrChrono.") }
         if t.expiresAt.timeIntervalSinceNow < 300 { return try await refresh(ifStillUsing: t.access) }
         return t.access
@@ -281,17 +290,57 @@ public actor TokenManager {
     /// ten when DrChrono gave no time, at most an hour. Returns the seconds to wait.
     @discardableResult
     public func limited(retryAfter: Int) -> Int {
-        let seconds = min(max(retryAfter > 0 ? retryAfter : 600, 120), 3600)
+        // A short Retry-After means "too fast": wait just that long. A long one means the hour's allowance
+        // is gone: wait it out. With none given, a minute.
+        block(retryAfter > 0 ? min(retryAfter + 2, 3600) : 60)
+        return waitSeconds()
+    }
+
+    private func block(_ seconds: Int) {
         let until = Date().timeIntervalSince1970 + Double(seconds)
         if until > UserDefaults.standard.double(forKey: Self.waitKey) {
             UserDefaults.standard.set(until, forKey: Self.waitKey)
         }
-        return waitSeconds()
+    }
+
+    // The pacer, with the last hour's calls kept on disk so that quitting and reopening the app does not
+    // forget what has already been spent.
+    private static let callsKey = "drchrono.callTimes"
+    private var pacer: CallPacer?
+    private var unsaved = 0
+    private var savedAt = 0.0
+
+    private func readPacer(_ now: Double) {
+        guard pacer == nil else { return }
+        let kept = (UserDefaults.standard.array(forKey: Self.callsKey) as? [Double]) ?? []
+        pacer = CallPacer(recent: kept.filter { $0 > now - 3600 && $0 <= now + 120 })
+    }
+
+    private func takeTurn() -> CallPacer.Turn {
+        let now = Date().timeIntervalSince1970
+        readPacer(now)
+        let turn = pacer!.next(now: now)
+        unsaved += 1
+        if unsaved >= 15 || now - savedAt > 10 {
+            UserDefaults.standard.set(pacer!.recent, forKey: Self.callsKey)
+            unsaved = 0
+            savedAt = now
+        }
+        return turn
+    }
+
+    /// How many calls the app has made to DrChrono in the last hour, and how many it allows itself.
+    public func callsLastHour() -> (used: Int, allowed: Int) {
+        let now = Date().timeIntervalSince1970
+        readPacer(now)
+        return (pacer?.used(now: now) ?? 0, pacer?.perHour ?? 1800)
     }
 
     /// A person says the wait is over (they have checked, or switched to another DrChrono application).
     public func clearWait() {
         UserDefaults.standard.removeObject(forKey: Self.waitKey)
+        UserDefaults.standard.removeObject(forKey: Self.callsKey)
+        pacer = nil
     }
 
     private func redeem(_ params: [String: String]) async throws -> String {

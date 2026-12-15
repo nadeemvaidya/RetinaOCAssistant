@@ -479,8 +479,7 @@ are in Settings > Chart Filer.
 ## When DrChrono's call limit is reached
 
 A 429 from DrChrono, to any part of the app, now stops every part of it from calling DrChrono until the wait
-is over: the time DrChrono gave, or ten minutes when it gave none (never less than two minutes, never more
-than an hour). Calling again sooner is refused, counts against the allowance and keeps the Mac locked out.
+is over: the time DrChrono gave (never more than an hour), or a minute when it gave none. Calling again sooner is refused, counts against the allowance and keeps the Mac locked out.
 Signing in with a different API application's client ID ends the wait, since it has its own allowance.
 
 **Clear Queue** in the Chart Filer window takes every waiting PDF (the ordinary queue and the held batch) out
@@ -504,3 +503,13 @@ filled with the patient's details and is its own PDF. Patient forms are printed 
 For physician forms, Save to PDF keeps the boxes fillable (with whatever has been typed so far) so the file
 can be finished later in Preview or Acrobat; the file is named SurgicalPacketPhysicianForms.pdf. A center
 with forms of one kind only works as before.
+
+## Staying inside DrChrono's call allowance
+
+Every call the app makes to DrChrono (the schedule, Chart Filer, letters, payments) now goes through one
+gate that spaces them out: at most 150 a minute and 1,800 in any rolling hour, under the roughly 240 a minute
+and 2,000 an hour DrChrono allows one API application. The first twenty or so calls after a quiet spell go
+straight through, so single actions are not slowed; long runs (a day's schedule, several PDFs) are spread
+out instead of sent together. The last hour's calls are remembered across restarts. A held batch of PDFs
+uses at most half of the hour's allowance. If DrChrono does answer 429, the app waits the time it gives
+(a minute when it gives none) before any part calls again.

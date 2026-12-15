@@ -1,4 +1,5 @@
 import ChartFilerCore
+import DrChronoKit
 import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -395,6 +396,39 @@ do {
            "the task for a PDF filed by hand goes to Front Office as File, Process and Notate")
     expect(old.holdBatches && old.batchOver == 2 && old.batchFrom == 18 && old.batchUntil == 6 && old.batchGap == 45,
            "settings saved by an earlier build get the defaults")
+}
+
+// Spacing out the calls to DrChrono
+do {
+    var p = CallPacer(perMinute: 150, perHour: 1800, burst: 20)
+    var delays: [Double] = []
+    for _ in 0..<25 {
+        if case .go(let d) = p.next(now: 1000) { delays.append(d) }
+    }
+    expect(delays.prefix(20).allSatisfy { $0 == 0 }, "the first twenty calls after a quiet spell go straight through")
+    expect(abs(delays[20] - 0.4) < 0.001 && abs(delays[24] - 2.0) < 0.001, "after that they are spaced at 150 a minute")
+    // A long run, each call made when its turn comes: never more than 150 + the burst in any minute.
+    var long = CallPacer(perMinute: 150, perHour: 100_000, burst: 20)
+    var times: [Double] = []
+    var clock = 0.0
+    for _ in 0..<600 {
+        if case .go(let d) = long.next(now: clock) { clock += d; times.append(clock) }
+    }
+    let worst = times.map { t in times.filter { $0 >= t && $0 < t + 60 }.count }.max() ?? 0
+    expect(worst <= 171, "a long run never goes over 150 a minute plus the opening burst (worst minute: \(worst))")
+    // After a quiet spell the burst is there again.
+    if case .go(let d) = long.next(now: clock + 600) { expect(d == 0, "after a quiet spell a call goes straight through") }
+    // The hour's allowance.
+    var hour = CallPacer(perMinute: 6000, perHour: 5, burst: 100)
+    for i in 0..<5 { _ = hour.next(now: 100 + Double(i)) }
+    expect(hour.next(now: 200) == .wait(seconds: 3500), "the sixth call in the hour is held until the first is an hour old")
+    expect(hour.used(now: 200) == 5, "calls of the last hour are counted")
+    if case .go = hour.next(now: 100 + 3601) {} else { expect(false, "a call is let through once the hour has moved on") }
+    // What was already spent is remembered when the app is reopened.
+    let reopened = CallPacer(perHour: 3, recent: [10, 20, 30])
+    expect(reopened.used(now: 40) == 3, "calls made before the app was reopened still count")
+    var full = reopened
+    expect(full.next(now: 40) == .wait(seconds: 3570), "and still hold the next one back")
 }
 
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")

@@ -19,7 +19,7 @@ let package = Package(
                           path: "Sources/DrChronoFrontDeskAssistant"),
         // `swift run LetterSelfTest` / `swift run FilerSelfTest`: the rules, with made-up data. No network.
         .executableTarget(name: "LetterSelfTest", dependencies: ["LetterCore"], path: "Sources/LetterSelfTest"),
-        .executableTarget(name: "FilerSelfTest", dependencies: ["ChartFilerCore"], path: "Sources/FilerSelfTest"),
+        .executableTarget(name: "FilerSelfTest", dependencies: ["ChartFilerCore", "DrChronoKit"], path: "Sources/FilerSelfTest"),
         .testTarget(name: "CopayCoreTests", dependencies: ["CopayCore"], path: "Tests/CopayCoreTests"),
     ]
 )

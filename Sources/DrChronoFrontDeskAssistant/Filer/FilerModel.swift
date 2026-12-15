@@ -344,7 +344,14 @@ final class FilerModel: ObservableObject {
             look()
             // Held files take a turn only when nothing ordinary is waiting, and only after hours or by hand.
             var fromHeld = false
-            if pending.isEmpty, let next = held.first, policy.open(hour: Self.hourNow()) || releasedNow {
+            // A held batch never takes more than about half of the hour's allowance, so the schedule,
+            // letters and single PDFs always have room.
+            var roomForBatch = true
+            if pending.isEmpty, !held.isEmpty {
+                let calls = await session.tokens.callsLastHour()
+                roomForBatch = calls.used < calls.allowed / 2
+            }
+            if pending.isEmpty, roomForBatch, let next = held.first, policy.open(hour: Self.hourNow()) || releasedNow {
                 held.removeFirst()
                 heldCount = held.count
                 pending.append(next)
@@ -380,7 +387,9 @@ final class FilerModel: ObservableObject {
                 }
             } else {
                 status = (cfg.testMode ? "Watching (TEST MODE)" : "Watching")
-                    + (held.isEmpty ? "" : " - \(held.count) file(s) held until \(policy.startText)")
+                    + (held.isEmpty ? "" : !roomForBatch
+                        ? " - \(held.count) file(s) held while DrChrono's hourly allowance is in use"
+                        : " - \(held.count) file(s) held until \(policy.startText)")
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
