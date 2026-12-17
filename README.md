@@ -524,8 +524,8 @@ that counts them:
 * Calls are also spaced: the first ten after a quiet spell go straight through, a longer run goes at a
   hundred a minute.
 * The Chart Filer window shows "DrChrono calls this hour: N of 450".
-* The schedule now reads each patient's chart once (name and flags together), re-reads flags every four
-  hours and each patient's billed codes every six; Refresh re-reads them at once.
+* The schedule reads each patient's chart (name and flags together) once a day, and each patient's billed
+  codes once a day and again when one of their notes is locked; Refresh re-reads the codes at once.
 
 If DrChrono raises the limit for your application (email api@drchrono.com with the application's name),
 enter the new number in Settings > Sign-In. If DrChrono does answer 429, the app waits the time it gives

@@ -365,7 +365,7 @@ final class CopayStore: ObservableObject {
             }
             rawDay = day
             recompute()
-            noticeNewlyLocked(day: day)
+            await noticeNewlyLocked(day: day)
             await labelBasisClaims()
             history.save()
             historyCount = history.count
@@ -377,11 +377,19 @@ final class CopayStore: ObservableObject {
 
     /// Tell the staff when a note was locked since the last look at the same day: its letter can now be
     /// faxed. No names: a notification may show on a locked screen.
-    private func noticeNewlyLocked(day: String) {
+    /// A locked note is also when the visit's codes are final, so that patient's billed codes are read again.
+    private func noticeNewlyLocked(day: String) async {
         let locked = Set(raw.filter { $0.kind != .unlocked }.map { $0.id })
         if let known = knownLocked, known.day == day {
-            let fresh = locked.subtracting(known.ids).count
+            let newly = locked.subtracting(known.ids)
+            let fresh = newly.count
             if fresh > 0 {
+                let again = Set(raw.filter { newly.contains($0.id) }.map { $0.patientID })
+                for id in again {
+                    patients[id]?.historyAt = nil
+                    await loadPatient(id)
+                }
+                recompute()
                 Notifier.post(title: "RetinaOC Assistant",
                               body: fresh == 1 ? "A note was locked. Its letter is ready to fax."
                                                : "\(fresh) notes were locked. Their letters are ready to fax.")
@@ -441,7 +449,7 @@ final class CopayStore: ObservableObject {
         var info = patients[id] ?? CopayPatient(name: "Patient \(id)", keys: ["id:\(id)"])
         // The name comes with the chart read just below (which is needed for the flags anyway); the short
         // summary is asked for only if that read did not give one. One call a patient instead of two.
-        let flagsDue = info.flagsAt.map { Date().timeIntervalSince($0) > 4 * 3600 } ?? true
+        let flagsDue = info.flagsAt.map { !Calendar.current.isDateInToday($0) } ?? true
         if !info.named, !flagsDue,
            let p = try? await api.get("/api/patients_summary/\(id)") as? [String: Any] {
             let last = (p["last_name"] as? String) ?? ""
@@ -454,8 +462,8 @@ final class CopayStore: ObservableObject {
             if let key = patientNameKey(first: first, last: last) { info.keys.insert(key) }
             info.named = true
         }
-        // Flags can be added during the day, so they are read again, but only every four hours (and on
-        // Refresh): one call per patient soon adds up against DrChrono's 500 calls an hour.
+        // Flags are read once a day for each patient: one call per patient soon adds up against
+        // DrChrono's 500 calls an hour.
         if flagsDue,
            let p = try? await api.get("/api/patients/\(id)", query: ["verbose": "true"]) as? [String: Any] {
             if !info.named {
@@ -481,9 +489,10 @@ final class CopayStore: ObservableObject {
             info.assistance = CopayAssistance.flagged(patient: p, typeNames: flagTypes ?? [:])
             info.flagsAt = Date()
         }
-        // Once a day's patients are loaded, changes arrive through the half-hourly "what changed" check
-        // (two calls for everyone), so each patient's own list is re-read only every six hours.
-        let stale = info.historyAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
+        // Each patient's billed codes are read once a day, and again when one of their notes is locked
+        // (see noticeNewlyLocked) or Refresh is pressed. In between, changes arrive through the
+        // half-hourly "what changed" check, which is two calls for everyone.
+        let stale = info.historyAt.map { !Calendar.current.isDateInToday($0) } ?? true
         if stale, let rows = try? await api.getAll("/api/line_items",
                                                    query: ["patient": String(id), "page_size": "250"]) {
             history.merge(rows.compactMap { record(from: $0) })
