@@ -447,6 +447,14 @@ balance leaves out what is still owed on those codes from earlier visits too. Fl
 read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
 permission, the same one the Vital Flowsheet needs.
 
+## A refused request is not a lost sign-in
+
+When DrChrono answers 401, the app renews its sign-in and sends the request once more. If that renewal fails,
+the sign-in really is gone and the sign-in screen is shown. If the renewal works and the request is refused
+again, it is that one request DrChrono will not take: the app stays signed in, the schedule stays on screen
+with the error shown, and Chart Filer tries the file once more after two minutes and then moves it to Not
+Filed, naming the request that was refused (for example "GET /api/eobs answered 401").
+
 ## When DrChrono refuses the sign-in
 
 The message now carries DrChrono's own reason. `invalid_client`: the client ID and secret stored on this Mac

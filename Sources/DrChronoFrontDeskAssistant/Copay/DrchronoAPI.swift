@@ -110,7 +110,7 @@ final class DrchronoAPI {
                     access = try await tokens.refresh(ifStillUsing: access)
                     continue
                 }
-                throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+                throw DCError.http(401, label, "refused with a freshly renewed sign-in")
             }
             if status == 429 {
                 throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
@@ -155,7 +155,7 @@ final class DrchronoAPI {
                     access = try await tokens.refresh(ifStillUsing: access)
                     continue
                 }
-                throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+                throw DCError.http(401, "POST \(path)", "refused with a freshly renewed sign-in")
             }
             if status == 429 {
                 throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))

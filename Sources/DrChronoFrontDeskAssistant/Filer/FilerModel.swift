@@ -206,6 +206,8 @@ final class FilerModel: ObservableObject {
     }
 
     private var working = false
+    /// How many times in a row DrChrono refused a request (401) while a file was being filed, by file name.
+    private var refused: [String: Int] = [:]
 
     /// How many files are waiting in all (the ordinary queue and the held batch), for the window.
     @Published var queued = 0
@@ -446,6 +448,17 @@ final class FilerModel: ObservableObject {
                 append(.info, "\(e) - trying again in a minute")
                 status = "Waiting for the network"
                 return 60
+            case .http(401, _, _):
+                // One request refused although the sign-in is good. The app stays signed in. The file is
+                // tried once more after two minutes; refused again, it goes to Not Filed and the queue moves on.
+                refused[name, default: 0] += 1
+                if refused[name, default: 0] < 2 {
+                    append(.info, "\(e) - trying this file once more in two minutes")
+                    status = "Waiting: DrChrono refused a request"
+                    return 120
+                }
+                refused[name] = nil
+                return setAside(staged, name, folders, fax, "\(e)")
             default:
                 return setAside(staged, name, folders, fax, "\(e)")
             }

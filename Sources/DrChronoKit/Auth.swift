@@ -45,6 +45,7 @@ public enum DCError: Error, CustomStringConvertible {
         case .http(let s, let what, _):
             switch s {
             case 400: return "\(what) answered 400: DrChrono refused what was sent"
+            case 401: return "\(what) answered 401 even after the sign-in was renewed: DrChrono refused this one request. The sign-in itself is still good, so the app stays signed in; try again in a moment"
             case 403: return "\(what) answered 403: the DrChrono user this app signed in as is not allowed to do this, or the API application lacks the permission (sign out and in again)"
             case 404: return "\(what) answered 404: wrong address or ID"
             default: return "\(what) answered \(s)"

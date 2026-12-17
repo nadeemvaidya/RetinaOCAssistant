@@ -22,6 +22,9 @@ public final class DrChrono: @unchecked Sendable {
     private func makeURL(_ pathOrURL: String, _ query: [(String, String)]) throws -> URL {
         let raw = pathOrURL.hasPrefix("http") ? pathOrURL : base + pathOrURL
         guard var comps = URLComponents(string: raw) else { throw DCError.unexpected("bad address") }
+        // A "next page" address on the bare domain would be redirected to app.drchrono.com, and a redirect
+        // drops the sign-in from the request, which DrChrono then answers with 401.
+        if comps.host == "drchrono.com" || comps.host == "www.drchrono.com" { comps.host = "app.drchrono.com" }
         if !query.isEmpty {
             comps.queryItems = (comps.queryItems ?? []) + query.map { URLQueryItem(name: $0.0, value: $0.1) }
         }
@@ -56,7 +59,7 @@ public final class DrChrono: @unchecked Sendable {
                     access = try await tokens.refresh(ifStillUsing: access)
                     continue
                 }
-                throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+                throw DCError.http(401, label, "refused with a freshly renewed sign-in")
             }
             if status == 429 {
                 throw DCError.rateLimited(await tokens.limited(retryAfter: Int(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0))
@@ -97,7 +100,7 @@ public final class DrChrono: @unchecked Sendable {
             if (200..<300).contains(status) { return }
             throw DCError.http(status, label, String(String(data: result.0, encoding: .utf8)?.prefix(300) ?? ""))
         }
-        throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+        throw DCError.http(401, label, "refused with a freshly renewed sign-in")
     }
 
     /// Uploads a PDF to a patient's chart (Documents) and returns its ID. Sent once: when no answer comes
@@ -157,7 +160,7 @@ public final class DrChrono: @unchecked Sendable {
             }
             return id
         }
-        throw DCError.authRequired("DrChrono rejected the access token even after a refresh. Sign in again.")
+        throw DCError.http(401, label, "refused with a freshly renewed sign-in")
     }
 
     /// A read. Reads are safe to repeat, so a 5xx or a dropped connection gets three tries.
