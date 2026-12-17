@@ -506,10 +506,19 @@ with forms of one kind only works as before.
 
 ## Staying inside DrChrono's call allowance
 
-Every call the app makes to DrChrono (the schedule, Chart Filer, letters, payments) now goes through one
-gate that spaces them out: at most 150 a minute and 1,800 in any rolling hour, under the roughly 240 a minute
-and 2,000 an hour DrChrono allows one API application. The first twenty or so calls after a quiet spell go
-straight through, so single actions are not slowed; long runs (a day's schedule, several PDFs) are spread
-out instead of sent together. The last hour's calls are remembered across restarts. A held batch of PDFs
-uses at most half of the hour's allowance. If DrChrono does answer 429, the app waits the time it gives
-(a minute when it gives none) before any part calls again.
+DrChrono allows each API application **500 calls an hour, counted from the top of each hour**, unless it has
+agreed to more. Every call the app makes (the schedule, Chart Filer, letters, payments) goes through one gate
+that counts them:
+
+* The app uses at most 450 of the 500. The count is kept across restarts and starts again when the hour turns.
+* Work nobody is waiting for (the schedule refreshing itself, the Square check, a held batch of PDFs) stops
+  once 250 are spent, so the rest is there for what people do: opening a day, a letter, a form, filing a PDF.
+* Calls are also spaced: the first ten after a quiet spell go straight through, a longer run goes at a
+  hundred a minute.
+* The Chart Filer window shows "DrChrono calls this hour: N of 450".
+* The schedule now reads each patient's chart once (name and flags together), re-reads flags every four
+  hours and each patient's billed codes every six; Refresh re-reads them at once.
+
+If DrChrono raises the limit for your application (email api@drchrono.com with the application's name),
+enter the new number in Settings > Sign-In. If DrChrono does answer 429, the app waits the time it gives
+before any part calls again, and the Chart Filer log says whether it was the hourly limit or "too fast".

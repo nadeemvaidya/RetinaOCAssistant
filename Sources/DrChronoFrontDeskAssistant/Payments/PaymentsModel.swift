@@ -155,7 +155,8 @@ final class PaymentsModel: ObservableObject {
         guard config.enabled, hasToken else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.sync()
+                // Skipped while DrChrono calls are short this hour; the payments are picked up next time.
+                if await self?.session.tokens.roomForUnattended() ?? true { await self?.sync() }
                 let minutes = self?.config.minutes ?? 5
                 try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
             }

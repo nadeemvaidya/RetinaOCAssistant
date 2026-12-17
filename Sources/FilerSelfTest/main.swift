@@ -398,37 +398,40 @@ do {
            "settings saved by an earlier build get the defaults")
 }
 
-// Spacing out the calls to DrChrono
+// Staying inside DrChrono's calls: 500 an hour from the top of the hour, and not too fast
 do {
-    var p = CallPacer(perMinute: 150, perHour: 1800, burst: 20)
+    let top = 3600.0 * 1000          // the top of some hour
+    var p = CallPacer()
+    expect(p.limit == 500 && p.allowed == 450 && p.unattended == 250, "500 an hour: the app uses 450, unattended work stops at 250")
     var delays: [Double] = []
-    for _ in 0..<25 {
-        if case .go(let d) = p.next(now: 1000) { delays.append(d) }
+    for _ in 0..<15 {
+        if case .go(let d) = p.next(now: top + 10) { delays.append(d) }
     }
-    expect(delays.prefix(20).allSatisfy { $0 == 0 }, "the first twenty calls after a quiet spell go straight through")
-    expect(abs(delays[20] - 0.4) < 0.001 && abs(delays[24] - 2.0) < 0.001, "after that they are spaced at 150 a minute")
-    // A long run, each call made when its turn comes: never more than 150 + the burst in any minute.
-    var long = CallPacer(perMinute: 150, perHour: 100_000, burst: 20)
+    expect(delays.prefix(10).allSatisfy { $0 == 0 }, "the first ten calls after a quiet spell go straight through")
+    expect(abs(delays[10] - 0.6) < 0.001 && abs(delays[14] - 3.0) < 0.001, "after that they are spaced at a hundred a minute")
+    // A long run, each call made when its turn comes.
+    var long = CallPacer(limit: 100_000)
     var times: [Double] = []
-    var clock = 0.0
-    for _ in 0..<600 {
+    var clock = top
+    for _ in 0..<400 {
         if case .go(let d) = long.next(now: clock) { clock += d; times.append(clock) }
     }
     let worst = times.map { t in times.filter { $0 >= t && $0 < t + 60 }.count }.max() ?? 0
-    expect(worst <= 171, "a long run never goes over 150 a minute plus the opening burst (worst minute: \(worst))")
-    // After a quiet spell the burst is there again.
-    if case .go(let d) = long.next(now: clock + 600) { expect(d == 0, "after a quiet spell a call goes straight through") }
-    // The hour's allowance.
-    var hour = CallPacer(perMinute: 6000, perHour: 5, burst: 100)
-    for i in 0..<5 { _ = hour.next(now: 100 + Double(i)) }
-    expect(hour.next(now: 200) == .wait(seconds: 3500), "the sixth call in the hour is held until the first is an hour old")
-    expect(hour.used(now: 200) == 5, "calls of the last hour are counted")
-    if case .go = hour.next(now: 100 + 3601) {} else { expect(false, "a call is let through once the hour has moved on") }
+    expect(worst <= 111, "a long run never goes over a hundred a minute plus the opening burst (worst minute: \(worst))")
+    // The hour's calls, counted from the top of the hour.
+    var hour = CallPacer(limit: 20, perMinute: 6000, burst: 100)      // allowed 18, unattended 10
+    for i in 0..<10 { _ = hour.next(now: top + 100 + Double(i)) }
+    expect(hour.used(now: top + 200) == 10 && !hour.roomForUnattended(now: top + 200), "unattended work stops at half")
+    for i in 0..<8 { _ = hour.next(now: top + 300 + Double(i)) }
+    expect(hour.next(now: top + 600) == .wait(seconds: 3005), "at nine tenths everything waits for the top of the hour")
+    expect(hour.used(now: top + 3600 + 1) == 0 && hour.roomForUnattended(now: top + 3601), "the count starts again when the hour turns")
+    if case .go = hour.next(now: top + 3601) {} else { expect(false, "a call goes through in the new hour") }
     // What was already spent is remembered when the app is reopened.
-    let reopened = CallPacer(perHour: 3, recent: [10, 20, 30])
-    expect(reopened.used(now: 40) == 3, "calls made before the app was reopened still count")
-    var full = reopened
-    expect(full.next(now: 40) == .wait(seconds: 3570), "and still hold the next one back")
+    var reopened = CallPacer(limit: 20, recent: (0..<18).map { top + 50 + Double($0) })
+    expect(reopened.used(now: top + 100) == 18, "calls made before the app was reopened still count")
+    expect(reopened.next(now: top + 100) == .wait(seconds: 3505), "and hold the next one back")
+    // Calls from the hour before do not count.
+    expect(CallPacer(limit: 20, recent: [top - 30, top - 5]).used(now: top + 1) == 0, "last hour's calls are not counted")
 }
 
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")

@@ -1,4 +1,5 @@
 import SwiftUI
+import DrChronoKit
 
 /// The Settings window (⌘,): one sign-in for the whole app, then a tab for each part.
 struct SettingsView: View {
@@ -22,6 +23,7 @@ struct SettingsView: View {
 
 /// The DrChrono sign-in, the Google sign-in used for faxing, and the settings every part shares.
 struct SignInTab: View {
+    @State private var hourlyLimit = TokenManager.hourlyLimit
     @EnvironmentObject var session: Session
     @EnvironmentObject var filer: FilerModel
     @State private var draft = SharedSettings()
@@ -48,6 +50,12 @@ struct SignInTab: View {
                 TextField("Client ID", text: $session.clientID)
                 SecureField(session.hasSecret ? "Client secret (saved; type to replace)" : "Client secret", text: $secret)
                 TextField("Redirect port", value: $draft.redirectPort, format: .number.grouping(.never))
+                TextField("DrChrono calls allowed an hour", value: $hourlyLimit, format: .number.grouping(.never))
+                    .onChange(of: hourlyLimit) { limit in
+                        UserDefaults.standard.set(limit, forKey: TokenManager.limitKey)
+                        Task { await session.tokens.limitChanged() }
+                    }
+                note("DrChrono allows each API application 500 calls an hour unless it has agreed to more; the count starts again at the top of each hour. The app uses at most nine tenths of this and keeps half for what people do at the front desk. To ask DrChrono for a higher limit, email api@drchrono.com with the application's name, then enter the new number here.")
                 note("Use the DrChrono API application the earlier apps used (Account > API). Its redirect URIs must include \(draft.redirectURI). One sign-in serves the estimates, the letters and the chart filing. Sign in as a DrChrono user with Manage Patients, Access Billing, Show Billing Tab and Access Scheduling.")
                 HStack {
                     if session.signedIn {

@@ -313,7 +313,28 @@ public actor TokenManager {
     private func readPacer(_ now: Double) {
         guard pacer == nil else { return }
         let kept = (UserDefaults.standard.array(forKey: Self.callsKey) as? [Double]) ?? []
-        pacer = CallPacer(recent: kept.filter { $0 > now - 3600 && $0 <= now + 120 })
+        pacer = CallPacer(limit: Self.hourlyLimit, recent: kept.filter { $0 > now - 3600 && $0 <= now + 120 })
+    }
+
+    /// DrChrono's hourly limit for the API application this Mac signs in with: 500 unless DrChrono has
+    /// raised it (Settings > Sign-In).
+    public static let limitKey = "drchrono.hourlyLimit"
+    public static var hourlyLimit: Int {
+        let set = UserDefaults.standard.integer(forKey: limitKey)
+        return set >= 100 ? min(set, 100_000) : 500
+    }
+
+    /// Takes a newly entered limit into use.
+    public func limitChanged() {
+        pacer?.limit = Self.hourlyLimit
+    }
+
+    /// Whether work nobody is waiting for (a refresh, a sync, a held batch) may start now: not while
+    /// DrChrono has asked for a wait, and not once about half of the hour's calls are spent.
+    public func roomForUnattended() -> Bool {
+        let now = Date().timeIntervalSince1970
+        readPacer(now)
+        return waitSeconds() == 0 && (pacer?.roomForUnattended(now: now) ?? true)
     }
 
     private func takeTurn() -> CallPacer.Turn {
@@ -329,11 +350,11 @@ public actor TokenManager {
         return turn
     }
 
-    /// How many calls the app has made to DrChrono in the last hour, and how many it allows itself.
-    public func callsLastHour() -> (used: Int, allowed: Int) {
+    /// How many calls the app has made to DrChrono since the top of the hour, and how many it allows itself.
+    public func callsThisHour() -> (used: Int, allowed: Int) {
         let now = Date().timeIntervalSince1970
         readPacer(now)
-        return (pacer?.used(now: now) ?? 0, pacer?.perHour ?? 1800)
+        return (pacer?.used(now: now) ?? 0, pacer?.allowed ?? 450)
     }
 
     /// A person says the wait is over (they have checked, or switched to another DrChrono application).

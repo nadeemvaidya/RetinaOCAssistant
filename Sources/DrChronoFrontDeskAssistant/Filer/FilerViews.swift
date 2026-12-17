@@ -110,6 +110,10 @@ struct ActivityView: View {
             }
             Text("This list and the log file show DrChrono IDs, codes and amounts only - never names or dates of birth.")
                 .font(.caption).foregroundColor(.secondary)
+            if !model.callsText.isEmpty {
+                Text(model.callsText + ". The count starts again at the top of each hour.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
         }
         .alert("Take \(model.queued) waiting PDF(s) out of the queue?", isPresented: $confirmClear) {
             Button("Clear Queue", role: .destructive) { model.clearQueue() }

@@ -439,7 +439,10 @@ final class CopayStore: ObservableObject {
     /// prior balance and their own history. Reloaded at most once an hour.
     private func loadPatient(_ id: Int) async {
         var info = patients[id] ?? CopayPatient(name: "Patient \(id)", keys: ["id:\(id)"])
-        if !info.named,
+        // The name comes with the chart read just below (which is needed for the flags anyway); the short
+        // summary is asked for only if that read did not give one. One call a patient instead of two.
+        let flagsDue = info.flagsAt.map { Date().timeIntervalSince($0) > 4 * 3600 } ?? true
+        if !info.named, !flagsDue,
            let p = try? await api.get("/api/patients_summary/\(id)") as? [String: Any] {
             let last = (p["last_name"] as? String) ?? ""
             let first = (p["first_name"] as? String) ?? ""
@@ -451,9 +454,21 @@ final class CopayStore: ObservableObject {
             if let key = patientNameKey(first: first, last: last) { info.keys.insert(key) }
             info.named = true
         }
-        // Flags can be added during the day, so they are read again every half hour.
-        if info.flagsAt.map({ Date().timeIntervalSince($0) > 1800 }) ?? true,
+        // Flags can be added during the day, so they are read again, but only every four hours (and on
+        // Refresh): one call per patient soon adds up against DrChrono's 500 calls an hour.
+        if flagsDue,
            let p = try? await api.get("/api/patients/\(id)", query: ["verbose": "true"]) as? [String: Any] {
+            if !info.named {
+                let last = (p["last_name"] as? String) ?? ""
+                let first = (p["first_name"] as? String) ?? ""
+                let joined = [last, first].filter { !$0.isEmpty }.joined(separator: ", ")
+                if !joined.isEmpty { info.name = joined }
+                if let chart = stringValue(p["chart_id"]), !normalizeKey(chart).isEmpty {
+                    info.keys.insert("chart:" + normalizeKey(chart))
+                }
+                if let key = patientNameKey(first: first, last: last) { info.keys.insert(key) }
+                info.named = !joined.isEmpty
+            }
             let attached = (p["patient_flags_attached"] as? [[String: Any]]) ?? []
             if !attached.isEmpty && flagTypes == nil {
                 // Names for flags that come back as an id only. Needs the settings permission; without
@@ -466,7 +481,9 @@ final class CopayStore: ObservableObject {
             info.assistance = CopayAssistance.flagged(patient: p, typeNames: flagTypes ?? [:])
             info.flagsAt = Date()
         }
-        let stale = info.historyAt.map { Date().timeIntervalSince($0) > 3600 } ?? true
+        // Once a day's patients are loaded, changes arrive through the half-hourly "what changed" check
+        // (two calls for everyone), so each patient's own list is re-read only every six hours.
+        let stale = info.historyAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
         if stale, let rows = try? await api.getAll("/api/line_items",
                                                    query: ["patient": String(id), "page_size": "250"]) {
             history.merge(rows.compactMap { record(from: $0) })
@@ -756,6 +773,8 @@ final class CopayStore: ObservableObject {
     /// While today's schedule is showing, reload it so codes update as notes are locked.
     private func autoPass() async {
         guard autoRefresh, signedIn, dayString(date) == dayString(Date()) else { return }
+        // Nobody asked for this refresh: it is skipped once half of the hour's DrChrono calls are spent.
+        guard await session.tokens.roomForUnattended() else { return }
         await reload()
     }
 }

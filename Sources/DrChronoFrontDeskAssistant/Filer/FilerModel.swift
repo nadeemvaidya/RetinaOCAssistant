@@ -209,6 +209,8 @@ final class FilerModel: ObservableObject {
 
     /// How many files are waiting in all (the ordinary queue and the held batch), for the window.
     @Published var queued = 0
+    /// "DrChrono calls this hour: 212 of 450", for the window.
+    @Published var callsText = ""
 
     /// Takes every waiting file out of the queue without calling DrChrono, for when the queue itself is
     /// what keeps tripping DrChrono's call limit. The files go to the Not Filed folder and are listed on
@@ -344,13 +346,12 @@ final class FilerModel: ObservableObject {
             look()
             // Held files take a turn only when nothing ordinary is waiting, and only after hours or by hand.
             var fromHeld = false
-            // A held batch never takes more than about half of the hour's allowance, so the schedule,
+            // A held batch never takes more than about half of the hour's calls, so the schedule,
             // letters and single PDFs always have room.
             var roomForBatch = true
-            if pending.isEmpty, !held.isEmpty {
-                let calls = await session.tokens.callsLastHour()
-                roomForBatch = calls.used < calls.allowed / 2
-            }
+            if pending.isEmpty, !held.isEmpty { roomForBatch = await session.tokens.roomForUnattended() }
+            let calls = await session.tokens.callsThisHour()
+            callsText = "DrChrono calls this hour: \(calls.used) of \(calls.allowed)"
             if pending.isEmpty, roomForBatch, let next = held.first, policy.open(hour: Self.hourNow()) || releasedNow {
                 held.removeFirst()
                 heldCount = held.count
@@ -388,7 +389,7 @@ final class FilerModel: ObservableObject {
             } else {
                 status = (cfg.testMode ? "Watching (TEST MODE)" : "Watching")
                     + (held.isEmpty ? "" : !roomForBatch
-                        ? " - \(held.count) file(s) held while DrChrono's hourly allowance is in use"
+                        ? " - \(held.count) file(s) held until the next hour, to leave DrChrono calls for the front desk"
                         : " - \(held.count) file(s) held until \(policy.startText)")
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
@@ -434,8 +435,12 @@ final class FilerModel: ObservableObject {
                 NSApp.requestUserAttention(.criticalRequest)
                 return 6
             case .rateLimited(let seconds):
-                append(.info, "DrChrono's call limit was reached; waiting \(max(60, seconds)) s")
-                status = "Waiting for DrChrono's call limit to reset"
+                // The length of the wait says which limit it was: seconds for "too fast", up to an hour
+                // for the hour's 500 calls (which start again at the top of the hour).
+                append(.info, seconds > 90
+                       ? "DrChrono's hourly call limit is used up; waiting \(seconds) s for the hour to turn"
+                       : "DrChrono said calls were coming too fast; waiting \(max(60, seconds)) s")
+                status = seconds > 90 ? "Waiting for DrChrono's hourly call limit to start again" : "Waiting: DrChrono asked the app to slow down"
                 return max(60, seconds)
             case .network:
                 append(.info, "\(e) - trying again in a minute")
