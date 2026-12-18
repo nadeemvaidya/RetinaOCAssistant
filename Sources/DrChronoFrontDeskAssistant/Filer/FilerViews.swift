@@ -372,8 +372,9 @@ struct CardRow: View {
             }
             Text(item.matchNote).font(.callout).foregroundColor(.orange)
             HStack {
-                Text("Patient's DrChrono ID").foregroundColor(.secondary).frame(width: 160, alignment: .leading)
+                Text("Chart ID or DrChrono ID").foregroundColor(.secondary).frame(width: 160, alignment: .leading)
                 TextField("ID", text: $patientID).frame(width: 140)
+                    .help("The chart ID shown on the patient's chart in DrChrono (letters and digits), or DrChrono's own number for the patient")
                 Text(item.patientName)
                 if !card.memberName.isEmpty { Text("Name on the card: \(card.memberName)").font(.caption).foregroundColor(.secondary) }
             }
@@ -392,10 +393,14 @@ struct CardRow: View {
             Toggle("Attach the card pictures (page 1 = front, page 2 = back)", isOn: $attach)
             HStack {
                 Button("Show what is on file") {
-                    guard let id = Int(patientID) else { return }
-                    Task { onFile = await model.onFile(patientID: id, slot: slot, card: card) }
+                    Task {
+                        let who = await model.patientNumber(from: patientID)
+                        guard let id = who.id else { message = who.problem; return }
+                        message = ""
+                        onFile = await model.onFile(patientID: id, slot: slot, card: card)
+                    }
                 }
-                .disabled(Int(patientID) == nil)
+                .disabled(patientID.trimmingCharacters(in: .whitespaces).isEmpty)
                 Button("Look up payer ID") {
                     Task { payers = await model.lookupPayers(card.company) }
                 }
@@ -403,14 +408,18 @@ struct CardRow: View {
                 Spacer()
                 Button("Discard") { model.discardCard(item) }
                 Button("Save to DrChrono") {
-                    guard let id = Int(patientID) else { return }
                     busy = true
                     Task {
-                        message = await model.saveCard(item, card: card, patientID: id, slot: slot, attachImages: attach)
+                        let who = await model.patientNumber(from: patientID)
+                        if let id = who.id {
+                            message = await model.saveCard(item, card: card, patientID: id, slot: slot, attachImages: attach)
+                        } else {
+                            message = who.problem
+                        }
                         busy = false
                     }
                 }
-                .disabled(busy || Int(patientID) == nil || card.memberID.isEmpty)
+                .disabled(busy || patientID.trimmingCharacters(in: .whitespaces).isEmpty || card.memberID.isEmpty)
             }
             if !onFile.isEmpty { Text(onFile).font(.callout).textSelection(.enabled) }
             ForEach(payers) { p in

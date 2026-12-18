@@ -603,11 +603,12 @@ final class Pipeline {
         }
         do {
             if taskStatusID == nil { taskStatusID = try await api.openTaskStatusID() }
-            if userID == nil { userID = try await api.currentUserID() }
             if groupName != cfg.taskGroupName {
                 groupID = try await api.userGroupID(named: cfg.taskGroupName)
                 groupName = cfg.taskGroupName
             }
+            // The signed-in user is only needed when there is no group to give the task to.
+            if groupID == nil, userID == nil { userID = try await api.currentUserID() }
             guard let status = taskStatusID else { throw DCError.unexpected("DrChrono has no task status to use") }
             let task = try await api.createTask(title: chart.lookalikes.isEmpty ? "New referral: contact the patient to schedule"
                                                     : "New referral (possible duplicate chart): check, then contact the patient",
@@ -979,7 +980,6 @@ final class Pipeline {
             }
             do {
                 if taskStatusID == nil { taskStatusID = try await api.openTaskStatusID() }
-                if userID == nil { userID = try await api.currentUserID() }
                 if groupName != job.cfg.taskGroupName {
                     groupID = try await api.userGroupID(named: job.cfg.taskGroupName)
                     groupName = job.cfg.taskGroupName
@@ -987,6 +987,8 @@ final class Pipeline {
                         log(.error, "DrChrono has no user group named \"\(job.cfg.taskGroupName)\"; tasks go to the signed-in user instead")
                     }
                 }
+                // The signed-in user is only needed when there is no group to give the task to.
+                if groupID == nil, userID == nil { userID = try await api.currentUserID() }
                 guard let status = taskStatusID else { throw DCError.unexpected("DrChrono has no task status to use") }
                 let id = try await api.createTask(title: f.title, statusID: status, assigneeUser: userID, assigneeGroup: groupID,
                                                   note: f.note(groupMissing: groupID == nil ? job.cfg.taskGroupName : nil),

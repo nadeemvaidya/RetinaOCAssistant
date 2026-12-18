@@ -447,6 +447,16 @@ balance leaves out what is still owed on those codes from earlier visits too. Fl
 read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
 permission, the same one the Vital Flowsheet needs.
 
+## The 401 on /api/users/current
+
+DrChrono answers some addresses with a redirect (asking for the signed-in user is one), and the system
+followed the redirect without the sign-in, which DrChrono then refused with 401. The sign-in is now kept on
+a redirect that stays on DrChrono. Tasks also no longer ask who is signed in when they are going to a user
+group, which is the usual case.
+
+On an insurance card, the patient can be given by the chart ID shown on the chart in DrChrono (letters and
+digits) as well as by DrChrono's own number for the patient.
+
 ## A refused request is not a lost sign-in
 
 When DrChrono answers 401, the app renews its sign-in and sends the request once more. If that renewal fails,

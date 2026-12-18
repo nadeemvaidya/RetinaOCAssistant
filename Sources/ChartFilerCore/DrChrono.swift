@@ -46,7 +46,7 @@ public final class DrChrono {
 
     public init(tokens: TokenManager) {
         self.tokens = tokens
-        self.session = URLSession(configuration: .ephemeral)
+        self.session = KeepSignInOnRedirect.session()
     }
 
     private func makeURL(_ pathOrURL: String, _ query: [(String, String)]) throws -> URL {
@@ -210,6 +210,17 @@ extension DrChrono {
     /// With insurance (only present when verbose is asked for).
     public func patientVerbose(_ id: Int) async throws -> [String: Any] {
         (try await getJSON("/api/patients/\(id)", query: [("verbose", "true")]) as? [String: Any]) ?? [:]
+    }
+
+    /// The DrChrono patient ID for a chart ID (the letters and digits shown on the chart in DrChrono,
+    /// such as "LIJU07CC4758"). nil when no chart, or more than one, has it.
+    public func patientID(chartID: String) async throws -> Int? {
+        let wanted = chartID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !wanted.isEmpty else { return nil }
+        let rows = try await getAll("/api/patients", query: [("chart_id", wanted)], maxPages: 1)
+        // Compared here as well, in case the filter is ignored and DrChrono sends back everyone.
+        let ids = rows.filter { J.str($0["chart_id"]).uppercased() == wanted }.compactMap { J.int($0["id"]) }
+        return ids.count == 1 ? ids[0] : nil
     }
 
     public func currentUserID() async throws -> Int? {

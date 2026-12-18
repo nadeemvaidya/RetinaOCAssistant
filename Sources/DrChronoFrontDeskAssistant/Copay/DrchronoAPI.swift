@@ -69,7 +69,7 @@ final class DrchronoAPI {
     static let base = "https://app.drchrono.com"
 
     private let tokens: TokenManager
-    private let session = URLSession(configuration: .ephemeral)
+    private let session = KeepSignInOnRedirect.session()
 
     init(tokens: TokenManager) {
         self.tokens = tokens

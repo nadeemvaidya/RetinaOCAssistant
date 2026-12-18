@@ -16,7 +16,7 @@ public final class DrChrono: @unchecked Sendable {
 
     public init(tokens: TokenManager) {
         self.tokens = tokens
-        self.session = URLSession(configuration: .ephemeral)
+        self.session = KeepSignInOnRedirect.session()
     }
 
     private func makeURL(_ pathOrURL: String, _ query: [(String, String)]) throws -> URL {

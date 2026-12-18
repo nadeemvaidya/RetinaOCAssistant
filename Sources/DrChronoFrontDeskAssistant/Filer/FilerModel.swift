@@ -484,6 +484,23 @@ final class FilerModel: ObservableObject {
     // MARK: insurance cards
 
     /// What DrChrono has in one insurance slot, in words for the person deciding where to save a card.
+    /// What was typed for the patient on an insurance card: DrChrono's own number for the patient, or the
+    /// chart ID shown on the chart ("LIJU07CC4758"). Returns the patient's number, or why there is none.
+    func patientNumber(from typed: String) async -> (id: Int?, problem: String) {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = Int(text) { return (id, "") }
+        guard !text.isEmpty else { return (nil, "Enter the patient's chart ID or DrChrono ID first.") }
+        do {
+            if let id = try await api.patientID(chartID: text) { return (id, "") }
+            return (nil, "No single chart in DrChrono has the chart ID \(text.uppercased()). Check it against the chart.")
+        } catch let e as DCError {
+            if case .authRequired(let m) = e { session.authLost(m) }
+            return (nil, "The chart could not be looked up: \(e)")
+        } catch {
+            return (nil, "The chart could not be looked up.")
+        }
+    }
+
     func onFile(patientID: Int, slot: InsuranceSlot, card: InsuranceCard) async -> String {
         do {
             let found = try await api.insurance(patient: patientID, slot: slot)

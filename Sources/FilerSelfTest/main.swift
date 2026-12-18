@@ -434,5 +434,15 @@ do {
     expect(CallPacer(limit: 20, recent: [top - 30, top - 5]).used(now: top + 1) == 0, "last hour's calls are not counted")
 }
 
+// The sign-in follows a redirect only to DrChrono itself
+do {
+    expect(KeepSignInOnRedirect.isDrChrono(URL(string: "https://app.drchrono.com/api/users/123")), "DrChrono's own address may have the sign-in")
+    expect(KeepSignInOnRedirect.isDrChrono(URL(string: "https://drchrono.com/api/users/123")), "and so may its bare domain")
+    expect(!KeepSignInOnRedirect.isDrChrono(URL(string: "http://app.drchrono.com/api/users/123")), "never without https")
+    expect(!KeepSignInOnRedirect.isDrChrono(URL(string: "https://drchrono.com.example.org/api")), "never a look-alike address")
+    expect(!KeepSignInOnRedirect.isDrChrono(URL(string: "https://example.org/drchrono.com")), "never another site")
+    expect(!KeepSignInOnRedirect.isDrChrono(nil), "never nowhere")
+}
+
 print(failures == 0 ? "All \(checks) checks passed." : "\(failures) of \(checks) checks FAILED.")
 exit(failures == 0 ? 0 : 1)
