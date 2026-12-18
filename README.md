@@ -455,7 +455,8 @@ a redirect that stays on DrChrono. Tasks also no longer ask who is signed in whe
 group, which is the usual case.
 
 On an insurance card, the patient can be given by the chart ID shown on the chart in DrChrono (letters and
-digits) as well as by DrChrono's own number for the patient.
+digits) as well as by DrChrono's own number for the patient. **Find Patient…** beside the box searches
+DrChrono by last name, "last, first" or date of birth and fills the ID in.
 
 ## A refused request is not a lost sign-in
 

@@ -342,6 +342,83 @@ struct AuthsView: View {
 
 // MARK: - Insurance cards
 
+/// Finds a patient in DrChrono by name or date of birth, for an insurance card whose name could not be read.
+struct PatientFindSheet: View {
+    @EnvironmentObject var model: FilerModel
+    /// The name printed on the card, to start the search from.
+    let startWith: String
+    let pdf: String
+    /// The patient picked, or nil when cancelled.
+    let onDone: (PatientRecord?) -> Void
+
+    @State private var search = ""
+    @State private var found: [PatientRecord] = []
+    @State private var message = ""
+    @State private var searching = false
+    @State private var picked: PatientRecord?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Find the patient").font(.title3.weight(.semibold))
+            HStack {
+                TextField("Last name, \"last, first\", or a date of birth", text: $search).onSubmit { run() }
+                Button("Search") { run() }.disabled(searching)
+                Button("Open PDF") { model.open(pdf) }
+            }
+            if searching { ProgressView().controlSize(.small) }
+            if !message.isEmpty { Text(message).font(.caption).foregroundColor(.orange) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(found, id: \.id) { p in
+                        Button { picked = p } label: {
+                            HStack {
+                                Text("\(p.last), \(p.first)").fontWeight(picked?.id == p.id ? .bold : .regular)
+                                Text(p.dob.isEmpty ? "" : "born \(p.dob)").foregroundColor(.secondary)
+                                Spacer()
+                                Text("ID \(String(p.id))").font(.caption).foregroundColor(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Text("Nothing is written yet. Picking a patient fills in the ID on the card; check the card's details, then Save to DrChrono.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { onDone(nil) }.keyboardShortcut(.cancelAction)
+                Button(picked.map { "Use \($0.first) \($0.last)" } ?? "Use This Patient") { onDone(picked) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(picked == nil)
+            }
+        }
+        .padding(16)
+        .frame(width: 600, height: 460)
+        .onAppear {
+            // Start from the name printed on the card, when one was read.
+            let name = startWith.trimmingCharacters(in: .whitespaces)
+            if search.isEmpty, !name.isEmpty {
+                search = name
+                run()
+            }
+        }
+    }
+
+    private func run() {
+        let text = search.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, !searching else { return }
+        searching = true
+        picked = nil
+        Task {
+            let result = await model.searchPatients(text)
+            found = result.found
+            message = result.message
+            searching = false
+        }
+    }
+}
+
 struct CardRow: View {
     @EnvironmentObject var model: FilerModel
     let item: CardItem
@@ -355,6 +432,9 @@ struct CardRow: View {
     @State private var payers: [PayerChoice] = []
     @State private var busy = false
     @State private var loaded = false
+    /// Looking a patient up by name, and the one picked.
+    @State private var finding = false
+    @State private var chosen: PatientRecord?
 
     private func field(_ label: String, _ value: Binding<String>) -> some View {
         HStack {
@@ -375,7 +455,18 @@ struct CardRow: View {
                 Text("Chart ID or DrChrono ID").foregroundColor(.secondary).frame(width: 160, alignment: .leading)
                 TextField("ID", text: $patientID).frame(width: 140)
                     .help("The chart ID shown on the patient's chart in DrChrono (letters and digits), or DrChrono's own number for the patient")
-                Text(item.patientName)
+                    .onChange(of: patientID) { typed in
+                        // Typing a different ID drops the name of the patient found before.
+                        if let p = chosen, typed != String(p.id) { chosen = nil }
+                    }
+                Button("Find Patient…") { finding = true }
+                    .help("Search DrChrono by last name, \"last, first\", or date of birth")
+                if let p = chosen {
+                    Text("\(p.last), \(p.first)").bold()
+                    if !p.dob.isEmpty { Text("born \(p.dob)").font(.caption).foregroundColor(.secondary) }
+                } else {
+                    Text(item.patientName)
+                }
                 if !card.memberName.isEmpty { Text("Name on the card: \(card.memberName)").font(.caption).foregroundColor(.secondary) }
             }
             field("Insurance company", $card.company)
@@ -431,6 +522,17 @@ struct CardRow: View {
             if !message.isEmpty { Text(message).foregroundColor(.red).textSelection(.enabled) }
         }
         .padding(.vertical, 6)
+        .sheet(isPresented: $finding) {
+            PatientFindSheet(startWith: card.memberName, pdf: item.filePath) { p in
+                finding = false
+                if let p {
+                    chosen = p
+                    patientID = String(p.id)
+                    message = ""
+                }
+            }
+            .environmentObject(model)
+        }
         .onAppear {
             if !loaded {
                 card = item.card
