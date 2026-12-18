@@ -166,7 +166,10 @@ struct ContentView: View {
                     Button {
                         showContacts = true
                     } label: {
-                        Label("To enter in DrChrono (\(letters.toEnter.count))", systemImage: "person.crop.rectangle.stack")
+                        HStack(spacing: 4) {
+                            Label("To enter in DrChrono", systemImage: "person.crop.rectangle.stack")
+                            CountBadge(count: letters.toEnter.count)
+                        }
                     }
                     .labelStyle(.titleAndIcon)
                     .help("New referrer contacts to copy into DrChrono")
@@ -177,7 +180,10 @@ struct ContentView: View {
                 Button {
                     openWindow(id: "filer")
                 } label: {
-                    Label(filer.waiting > 0 ? "Chart Filer (\(filer.waiting))" : "Chart Filer", systemImage: "doc.text.magnifyingglass")
+                    HStack(spacing: 4) {
+                        Label("Chart Filer", systemImage: "doc.text.magnifyingglass")
+                        CountBadge(count: filer.waiting)
+                    }
                 }
                 .labelStyle(.titleAndIcon)
                 .help("PDFs from the watched folder: " + filer.status)
@@ -186,7 +192,10 @@ struct ContentView: View {
                 Button {
                     openWindow(id: "payments")
                 } label: {
-                    Label(payments.toVerify.isEmpty ? "Payments" : "Payments (\(payments.toVerify.count))", systemImage: "creditcard")
+                    HStack(spacing: 4) {
+                        Label("Payments", systemImage: "creditcard")
+                        CountBadge(count: payments.toVerify.count)
+                    }
                 }
                 .labelStyle(.titleAndIcon)
                 .help(payments.toVerify.isEmpty ? "Square payments posted to DrChrono" : "Square payments waiting for someone to confirm whose they are")

@@ -8,20 +8,62 @@ struct FilerWindow: View {
     @EnvironmentObject var model: FilerModel
     @Environment(\.openWindow) private var openWindow
 
+    @State private var tab = 0
+
     var body: some View {
-        TabView {
-            ActivityView()
-                .tabItem { Text("Activity") }
-            ReviewView()
-                .tabItem { Text("Not Filed (\(model.reviews.filter { !$0.resolved }.count))") }
-            AuthsView()
-                .tabItem { Text("Prior Auths (\(model.auths.filter { !$0.entered }.count))") }
-            CardsView()
-                .tabItem { Text("Insurance Cards (\(model.cards.filter { !$0.done }.count))") }
+        let counts = [0, model.reviews.filter { !$0.resolved }.count, model.auths.filter { !$0.entered }.count,
+                      model.cards.filter { !$0.done }.count]
+        let names = ["Activity", "Not Filed", "Prior Auths", "Insurance Cards"]
+        VStack(spacing: 10) {
+            // Drawn here and not with a TabView: a macOS tab cannot carry a badge on its corner.
+            HStack(spacing: 14) {
+                ForEach(0..<names.count, id: \.self) { i in
+                    Button { tab = i } label: {
+                        Text(names[i])
+                            .fontWeight(tab == i ? .semibold : .regular)
+                            .foregroundColor(tab == i ? .white : .primary)
+                            .padding(.horizontal, 14).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6)
+                                .fill(tab == i ? Color.accentColor : Color.secondary.opacity(0.15)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) { CountBadge(count: counts[i]).offset(x: 9, y: -8) }
+                    .accessibilityLabel(counts[i] > 0 ? "\(names[i]), \(counts[i]) waiting" : names[i])
+                }
+            }
+            .padding(.top, 8)
+            Group {
+                switch tab {
+                case 1: ReviewView()
+                case 2: AuthsView()
+                case 3: CardsView()
+                default: ActivityView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(10)
         .frame(minWidth: 860, minHeight: 560)
         .onAppear { session.openWindow = { id in openWindow(id: id) } }
+    }
+}
+
+/// How many things are waiting, as a white number in a red circle. Nothing is drawn for zero.
+struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Text(count > 99 ? "99+" : String(count))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(Capsule().fill(Color.red))
+                .fixedSize()
+                .allowsHitTesting(false)
+        }
     }
 }
 

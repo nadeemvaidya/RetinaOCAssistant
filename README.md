@@ -262,6 +262,10 @@ Only its sign-in and its settings screen moved (to the Settings window).
 
 ### Settling a document by hand
 
+The Chart Filer tabs (Not Filed, Prior Auths, Insurance Cards) show how many items are waiting as a white
+number in a red circle on the tab's top right corner; the Chart Filer, Payments and To enter in DrChrono
+buttons in the main window show the same circle beside their name. No circle means nothing is waiting.
+
 A document the app could not place waits on the **Not Filed** tab. Beside Open PDF there are now:
 
 * **Save to a Chart…**: search by last name, "last, first" or date of birth, pick the patient, and the
