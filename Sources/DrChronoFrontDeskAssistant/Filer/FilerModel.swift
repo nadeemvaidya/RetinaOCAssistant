@@ -693,6 +693,27 @@ final class FilerModel: ObservableObject {
         tryAgain(item)
     }
 
+    /// Anyone already in DrChrono who is, or might be, the new patient a person is about to make a chart for.
+    func existing(like d: NewPatientDetails) async -> (same: [PatientRecord], close: [PatientRecord], problem: String) {
+        do {
+            let named = try await api.patients(last: d.last, first: d.first)
+            let sameDay = try await api.patients(dob: d.dob.iso)
+            let found = DuplicateCheck.sort(d, named: named, sameDOB: sameDay)
+            return (found.same, found.close, "")
+        } catch {
+            return ([], [], session.describe(error))
+        }
+    }
+
+    /// Makes a new chart from details a person typed for a document left in Not Filed, files it there,
+    /// emails the patient how to book when an address was given, and creates the task to call them.
+    func createChart(for item: ReviewItem, details: NewPatientDetails) {
+        guard let sha = item.sha else { return }
+        pipeline.approveNewChart(sha: sha, block: item.block ?? 0, details: details)
+        append(.info, "A person entered a new patient for a document in Not Filed; making the chart now")
+        tryAgain(item)
+    }
+
     /// Not something for a chart (an advertisement, a cover sheet): it goes to the Not Filed folder and
     /// off the list, and is not looked at again.
     func notClinical(_ item: ReviewItem) {

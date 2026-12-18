@@ -275,6 +275,15 @@ A document the app could not place waits on the **Not Filed** tab. Beside Open P
   email address that is clearly theirs (the email can be turned off in Settings > Chart Filer). Possible
   duplicates (same date of birth and a similar name, or the same name born within five years) are named
   in the line, so the existing chart can be picked instead.
+* **New Patient…**: shown on a document when Create a New Chart is not, for a scan of a new patient that the
+  app could not read the name, date of birth and sex from, whether or not it looks like a referral. Type the
+  first and last name, the date of birth and the sex, and an email and a cell phone if you have them (the
+  name and date of birth start from whatever was read). DrChrono is checked first: someone with that name
+  and date of birth is shown with **File in This Chart** and no chart is made; possible duplicates are
+  listed with **File in This Chart** beside each and **Create Anyway**. Creating the chart then does what
+  Create a New Chart does: the PDF is filed in the new chart, the patient is emailed how to book when an
+  email was entered, and the Front Office group gets a task to call the patient to schedule. Not offered for
+  EOBs and prior authorizations.
 * **Not a Clinical Document**: moves it to the Not Filed folder and takes it off the list.
 
 A choice is carried out at once and is not remembered if the app is quit before it finishes. In test mode

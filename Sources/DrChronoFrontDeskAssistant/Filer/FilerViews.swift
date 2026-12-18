@@ -129,6 +129,7 @@ struct ActivityView: View {
 struct ReviewView: View {
     @EnvironmentObject var model: FilerModel
     @State private var choosing: ReviewItem?
+    @State private var entering: ReviewItem?
 
     private static let day: DateFormatter = {
         let f = DateFormatter()
@@ -177,6 +178,9 @@ struct ReviewView: View {
                             if item.canCreate == true {
                                 Button("Create a New Chart") { model.createChart(for: item) }
                                     .help("Makes a chart from the name, date of birth and sex on the document, files it there, and creates the task to contact the patient")
+                            } else if item.kind == DocKind.general.label {
+                                Button("New Patient…") { entering = item }
+                                    .help("Type the patient's details to make a new chart, file this document in it, email the patient how to book, and create the task to call them")
                             }
                             Button("Not a Clinical Document") { model.notClinical(item) }
                                 .help("Moves it to the Not Filed folder and takes it off this list")
@@ -188,6 +192,9 @@ struct ReviewView: View {
         }
         .sheet(item: $choosing) { item in
             ChartPickSheet(item: item) { choosing = nil }.environmentObject(model)
+        }
+        .sheet(item: $entering) { item in
+            NewPatientSheet(item: item) { entering = nil }.environmentObject(model)
         }
     }
 }
@@ -274,6 +281,127 @@ struct ChartPickSheet: View {
             found = answer.found
             message = answer.message
             searching = false
+        }
+    }
+}
+
+/// A person types a new patient's details for a scan the app could not make a chart from by itself.
+struct NewPatientSheet: View {
+    @EnvironmentObject var model: FilerModel
+    let item: ReviewItem
+    let onDone: () -> Void
+
+    @State private var first = ""
+    @State private var last = ""
+    @State private var dob = ""
+    @State private var sex = ""
+    @State private var email = ""
+    @State private var phone = ""
+    @State private var message = ""
+    @State private var checking = false
+    /// Already in DrChrono under this name and date of birth.
+    @State private var same: [PatientRecord] = []
+    /// Might be this person under another spelling or date.
+    @State private var close: [PatientRecord] = []
+    /// The details the last check was for; Create Anyway is only offered for these.
+    @State private var checked: NewPatientDetails?
+
+    private var entry: (details: NewPatientDetails?, problem: String) {
+        HandEntry.details(first: first, last: last, dob: dob, sex: sex, email: email, phone: phone)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("New patient").font(.title3.weight(.semibold))
+            HStack {
+                Text(item.originalName).font(.callout)
+                Spacer()
+                Button("Open PDF") { model.open(item.filePath) }
+            }
+            HStack {
+                TextField("First name", text: $first)
+                TextField("Last name", text: $last)
+            }
+            HStack {
+                TextField("Date of birth (MM/DD/YYYY)", text: $dob)
+                Picker("Sex", selection: $sex) {
+                    Text("Choose").tag("")
+                    Text("Female").tag("Female")
+                    Text("Male").tag("Male")
+                }
+                .frame(width: 180)
+            }
+            HStack {
+                TextField("Email (optional)", text: $email)
+                TextField("Cell phone (optional)", text: $phone)
+            }
+            Text(model.cfg.emailNewPatients
+                 ? "Creating the chart files this document in it, emails the patient how to book when an email is entered, and creates the task for \(model.cfg.taskGroupName) to call them."
+                 : "Creating the chart files this document in it and creates the task for \(model.cfg.taskGroupName) to call the patient. The booking email is turned off in Settings.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            if checking { ProgressView().controlSize(.small) }
+            if !message.isEmpty { Text(message).font(.caption).foregroundColor(.orange) }
+            if !(same + close).isEmpty, checked == entry.details {
+                Text(same.isEmpty ? "This may be someone who already has a chart:" : "This patient already has a chart:")
+                    .font(.callout.weight(.semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(same + close, id: \.id) { p in
+                            HStack {
+                                Text("\(p.last), \(p.first)")
+                                Text(p.dob.isEmpty ? "" : "born \(p.dob)").foregroundColor(.secondary)
+                                Text("ID \(String(p.id))").font(.caption).foregroundColor(.secondary)
+                                Spacer()
+                                Button("File in This Chart") {
+                                    model.file(item, to: p, task: true)
+                                    onDone()
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 120)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button("Cancel") { onDone() }.keyboardShortcut(.cancelAction)
+                if !close.isEmpty, same.isEmpty, let d = checked, d == entry.details {
+                    Button("Create Anyway") {
+                        model.createChart(for: item, details: d)
+                        onDone()
+                    }
+                } else {
+                    Button("Create Chart and File") { create() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(checking || (!same.isEmpty && checked == entry.details))
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 620, height: 430)
+        .onAppear {
+            let start = HandEntry.start(from: item.who)
+            first = start.first; last = start.last; dob = start.dob
+        }
+    }
+
+    /// Checks DrChrono for this person first. With nobody like them the chart is made straight away;
+    /// otherwise the person sees who was found and decides.
+    private func create() {
+        let e = entry
+        guard let d = e.details else { message = e.problem; return }
+        message = ""
+        checking = true
+        Task {
+            let answer = await model.existing(like: d)
+            checking = false
+            guard answer.problem.isEmpty else { message = answer.problem; return }
+            same = answer.same; close = answer.close; checked = d
+            if same.isEmpty && close.isEmpty {
+                model.createChart(for: item, details: d)
+                onDone()
+            }
         }
     }
 }

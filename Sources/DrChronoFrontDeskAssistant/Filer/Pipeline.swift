@@ -338,11 +338,16 @@ final class Pipeline {
 
         // What a person chose for this file in the Not Filed list, when they did.
         let chosen = manual[job.sha]
+        /// Charts made from details a person typed, by which patient on the document they are for.
+        var typedCharts: [Int: NewChart] = [:]
         if blocks.isEmpty {
             // Nothing labelled "Patient:" - look for a date of birth and a matching name anywhere in the text.
             let r: Resolution
             if let picked = chosen?.patients[0] {
                 r = .confident(picked, "chosen by a person")
+            } else if let d = chosen?.typed[0], let made = try await typedChart(job, d) {
+                typedCharts[0] = made
+                r = .confident(made.patient, "a new chart a person asked for")
             } else {
                 r = try await resolver.resolveByScan(text: text)
             }
@@ -361,6 +366,11 @@ final class Pipeline {
             for (i, b) in blocks.enumerated() {
                 if let picked = chosen?.patients[i] {
                     resolutions.append(.confident(picked, "chosen by a person"))
+                    continue
+                }
+                if let d = chosen?.typed[i], let made = try await typedChart(job, d) {
+                    typedCharts[i] = made
+                    resolutions.append(.confident(made.patient, "a new chart a person asked for"))
                     continue
                 }
                 let claim = eob?.claims.first { $0.blockIndex == i }
@@ -391,9 +401,10 @@ final class Pipeline {
             var offer: NewPatientDetails?
             if case .confident(let p, let how) = resolutions[i] {
                 known = (p, how)
+                if let made = typedCharts[i] { fresh = made }
                 // A chart this app made for this very file, whose filing was cut short before the task:
                 // pick up where it stopped.
-                if store.done("\(job.sha)|newpatient") == String(p.id), store.done("\(job.sha)|newpatient-task") == nil,
+                if fresh == nil, store.done("\(job.sha)|newpatient") == String(p.id), store.done("\(job.sha)|newpatient-task") == nil,
                    let d = NewPatientFinder.details(candidate: b.candidate, text: text) {
                     fresh = NewChart(patient: p, details: d, lookalikes: [])
                 }
@@ -482,6 +493,8 @@ final class Pipeline {
     struct Manual {
         var patients: [Int: PatientRecord] = [:]
         var create: Set<Int> = []
+        /// A new patient's details typed by a person, for a chart to make and file this part in.
+        var typed: [Int: NewPatientDetails] = [:]
         /// The parts a person wants a Front Office task for once they are in the chart.
         var task: Set<Int> = []
     }
@@ -494,6 +507,7 @@ final class Pipeline {
     func choose(sha: String, block: Int, patient: PatientRecord, task: Bool) {
         manual[sha, default: Manual()].patients[block] = patient
         manual[sha]?.create.remove(block)
+        manual[sha]?.typed[block] = nil
         if task { manual[sha]?.task.insert(block) } else { manual[sha]?.task.remove(block) }
     }
 
@@ -501,6 +515,14 @@ final class Pipeline {
     func approveNewChart(sha: String, block: Int) {
         manual[sha, default: Manual()].create.insert(block)
         manual[sha]?.patients[block] = nil
+        manual[sha]?.typed[block] = nil
+    }
+
+    /// Make a new chart from details a person typed, and file this part of the document in it.
+    func approveNewChart(sha: String, block: Int, details: NewPatientDetails) {
+        manual[sha, default: Manual()].typed[block] = details
+        manual[sha]?.patients[block] = nil
+        manual[sha]?.create.remove(block)
     }
 
     // MARK: new patients
@@ -511,6 +533,33 @@ final class Pipeline {
         let details: NewPatientDetails
         /// Existing patients born the same day with a similar name.
         let lookalikes: [PatientRecord]
+        /// true when a person typed the details, so they are not "on the document".
+        var typed = false
+    }
+
+    /// Makes the chart a person asked for with details they typed. They have already been shown anyone in
+    /// DrChrono who might be this person. nil in test mode, or when no doctor is set for new charts.
+    private func typedChart(_ job: Job, _ d: NewPatientDetails) async throws -> NewChart? {
+        // Looked up first, so a chart whose creation was cut short is used and not made twice.
+        let c = PatientCandidate(last: d.last, first: d.first, dob: d.dob)
+        if let there = try await api.patients(dob: d.dob.iso).first(where: { Resolver.nameMatches($0, c) }) {
+            return NewChart(patient: there, details: d, lookalikes: [], typed: true)
+        }
+        if job.cfg.testMode {
+            job.simulated = true
+            log(.simulated, "TEST MODE - File \(job.ref): would create a new patient chart from details a person typed")
+            return nil
+        }
+        var doctor = job.cfg.doctorID
+        if doctor == nil { doctor = try await api.firstDoctorID() }
+        guard let owner = doctor else {
+            log(.error, "File \(job.ref): no doctor is set for new charts (Settings > Sign-In), so none was created")
+            return nil
+        }
+        let made = try await api.createPatient(d, doctor: owner)
+        store.markDone("\(job.sha)|newpatient", String(made.id))
+        log(.ok, "File \(job.ref): new chart created from details a person typed, patient \(made.id)")
+        return NewChart(patient: made, details: d, lookalikes: [], typed: true)
     }
 
     /// Makes a chart for the patient named on a document that gives a name, a date of birth and the sex,
@@ -560,7 +609,8 @@ final class Pipeline {
     private func welcome(_ job: Job, _ chart: NewChart) async {
         let cfg = job.cfg
         let id = chart.patient.id
-        var emailLine = "No email was sent: the document gives no email address that is clearly the patient's."
+        var emailLine = chart.typed ? "No email was sent: no email address was entered for the patient."
+                                    : "No email was sent: the document gives no email address that is clearly the patient's."
         if !chart.lookalikes.isEmpty {
             emailLine = "No email was sent, because this may be a duplicate chart."
         } else if !cfg.emailNewPatients {
@@ -593,8 +643,9 @@ final class Pipeline {
         if store.done(taskKey) != nil { return }
         var note = ["A new chart was made from a document saved in the watched folder (file \(job.ref)). The document is in the chart.",
                     "Please contact the patient to schedule an appointment."]
-        if let phone = chart.details.phone { note.append("Phone on the document: \(phone)") }
-        if let email = chart.details.email { note.append("Email on the document: \(email)") }
+        let source = chart.typed ? "entered by staff" : "on the document"
+        if let phone = chart.details.phone { note.append("Phone \(source): \(phone)") }
+        if let email = chart.details.email { note.append("Email \(source): \(email)") }
         note.append(emailLine)
         if !chart.lookalikes.isEmpty {
             note.append("POSSIBLE DUPLICATE: same date of birth and a similar name as patient "
@@ -610,7 +661,8 @@ final class Pipeline {
             // The signed-in user is only needed when there is no group to give the task to.
             if groupID == nil, userID == nil { userID = try await api.currentUserID() }
             guard let status = taskStatusID else { throw DCError.unexpected("DrChrono has no task status to use") }
-            let task = try await api.createTask(title: chart.lookalikes.isEmpty ? "New referral: contact the patient to schedule"
+            let task = try await api.createTask(title: chart.typed ? "New patient: contact the patient to schedule"
+                                                    : chart.lookalikes.isEmpty ? "New referral: contact the patient to schedule"
                                                     : "New referral (possible duplicate chart): check, then contact the patient",
                                                 statusID: status, assigneeUser: userID, assigneeGroup: groupID,
                                                 note: note.joined(separator: "\n"), patient: id, document: nil)

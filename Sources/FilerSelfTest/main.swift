@@ -369,6 +369,39 @@ do {
     expect(item.block == 1 && item.canCreate == true && item.who == "Jane Doe, born 1950-03-07", "a Not Filed entry a person can settle")
 }
 
+do {
+    let day = SimpleDate(year: 2026, month: 12, day: 17)!
+    func entry(_ f: String, _ l: String, _ d: String, _ s: String, _ e: String = "", _ p: String = "") -> (details: NewPatientDetails?, problem: String) {
+        HandEntry.details(first: f, last: l, dob: d, sex: s, email: e, phone: p, today: day)
+    }
+    let ok = entry(" JANE ", "doe", "3/7/1950", "Female", " Jane@Example.com ", "(949) 555-0100").details
+    expect(ok == NewPatientDetails(first: "Jane", last: "Doe", dob: SimpleDate(year: 1950, month: 3, day: 7)!, sex: "Female",
+                                   email: "jane@example.com", phone: "949-555-0100"), "typed new patient: tidied and complete")
+    expect(entry("Jane", "Doe", "3/7/1950", "Male").details?.email == nil && entry("Jane", "Doe", "3/7/1950", "Male").details?.phone == nil,
+           "typed new patient: email and phone are optional")
+    expect(entry("J", "Doe", "3/7/1950", "Male").details == nil, "typed new patient: needs both names")
+    expect(entry("Jane", "Doe", "March", "Male").details == nil, "typed new patient: needs a date of birth")
+    expect(entry("Jane", "Doe", "12/18/2026", "Male").details == nil, "typed new patient: born in the past")
+    expect(entry("Jane", "Doe", "3/7/1950", "").details == nil, "typed new patient: needs the sex")
+    expect(entry("Jane", "Doe", "3/7/1950", "Male", "jane@").details == nil, "typed new patient: a half-typed email is refused")
+    expect(entry("Jane", "Doe", "3/7/1950", "Male", "", "555-0100").details == nil, "typed new patient: a short phone is refused")
+    expect(entry("Jane", "Doe", "3/7/1950", "Male", "", "1 949 555 0100").details?.phone == "949-555-0100", "typed new patient: leading 1 dropped")
+    let start = HandEntry.start(from: "Mary Ann Doe, born 1950-03-07")
+    expect(start.first == "Mary Ann" && start.last == "Doe" && start.dob == "03/07/1950", "typed new patient: starts from what was read")
+    expect(HandEntry.start(from: nil).last.isEmpty && HandEntry.start(from: "Doe").last == "Doe", "typed new patient: little or nothing read")
+    if let d = ok {
+        let a = PatientRecord(id: 1, doctor: 9, first: "Jane", last: "Doe", dob: "1950-03-07")
+        let b = PatientRecord(id: 2, doctor: 9, first: "Jane", last: "Doe", dob: "1952-01-01")
+        let c = PatientRecord(id: 3, doctor: 9, first: "Jane", last: "Doe", dob: "1990-01-01")
+        let e = PatientRecord(id: 4, doctor: 9, first: "Jayne", last: "Dough", dob: "1950-03-07")
+        let f = PatientRecord(id: 5, doctor: 9, first: "Robert", last: "Smith", dob: "1950-03-07")
+        let found = DuplicateCheck.sort(d, named: [a, b, c], sameDOB: [a, e, f])
+        expect(found.same.map { $0.id } == [1], "typed new patient: the same name and date of birth is the same person")
+        expect(Set(found.close.map { $0.id }) == [2, 4], "typed new patient: near dates and similar names are possible duplicates")
+        expect(DuplicateCheck.sort(d, named: [c], sameDOB: [f]).close.isEmpty, "typed new patient: a namesake born far away and a stranger born that day are not")
+    }
+}
+
 expect(Rx.badPatterns.isEmpty, "every search pattern compiled (bad: \(Rx.badPatterns))")
 
 // Holding big uploads until after hours

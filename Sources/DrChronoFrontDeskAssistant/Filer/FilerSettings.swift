@@ -126,7 +126,7 @@ struct FilerSettingsTab: View {
                 GroupBox("New patients") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle("Offer to make a chart when a document names a patient who is not in DrChrono", isOn: $model.cfg.createNewPatients)
-                        Text("A chart is never made by itself. When a document gives the name, the date of birth and the sex of someone who has no chart, it waits on the Not Filed tab with two choices: Create a New Chart, or Save to a Chart to pick the existing one. Creating the chart files the document in it and makes a task for \(model.cfg.taskGroupName) to contact the patient. EOBs, prior authorizations and documents naming several patients are never offered a new chart.")
+                        Text("A chart is never made by itself. When a document gives the name, the date of birth and the sex of someone who has no chart, it waits on the Not Filed tab with two choices: Create a New Chart, or Save to a Chart to pick the existing one. Creating the chart files the document in it and makes a task for \(model.cfg.taskGroupName) to contact the patient. When the document does not give all three, New Patient… on the Not Filed tab lets you type them, with an email and a cell phone if you have them; DrChrono is checked for the same person first. EOBs and prior authorizations are never offered a new chart.")
                             .font(.caption).foregroundColor(.secondary)
                         Toggle("Email the new patient how to book", isOn: $model.cfg.emailNewPatients)
                             .disabled(!model.cfg.createNewPatients)

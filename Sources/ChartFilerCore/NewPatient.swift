@@ -79,7 +79,58 @@ public enum NewPatientFinder {
     }
 }
 
+/// A new patient's details typed by a person, for a scan the app could not read them from.
+public enum HandEntry {
+    /// The details when everything needed is there, or what is missing in words a person can act on.
+    public static func details(first: String, last: String, dob: String, sex: String, email: String, phone: String,
+                               today: SimpleDate = SimpleDate(Date())) -> (details: NewPatientDetails?, problem: String) {
+        let f = first.trimmingCharacters(in: .whitespaces), l = last.trimmingCharacters(in: .whitespaces)
+        guard Names.norm(f).count >= 2, Names.norm(l).count >= 2 else { return (nil, "Enter the first and the last name.") }
+        guard let born = Dates.parse(dob.trimmingCharacters(in: .whitespaces)) else {
+            return (nil, "Enter the date of birth as MM/DD/YYYY.")
+        }
+        guard born < today else { return (nil, "The date of birth must be in the past.") }
+        guard sex == "Male" || sex == "Female" else { return (nil, "Choose the sex.") }
+        var mail: String?
+        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
+        if !e.isEmpty {
+            guard Rx.test("^" + NewPatientFinder.emailPattern + "$", e) else { return (nil, "The email address does not look complete.") }
+            mail = e
+        }
+        var number: String?
+        let digits = phone.filter { $0.isNumber }
+        if !digits.isEmpty {
+            let ten = digits.count == 11 && digits.hasPrefix("1") ? String(digits.dropFirst()) : digits
+            guard ten.count == 10 else { return (nil, "The phone number needs ten digits.") }
+            number = "\(ten.prefix(3))-\(ten.dropFirst(3).prefix(3))-\(ten.suffix(4))"
+        }
+        return (NewPatientDetails(first: NewPatientFinder.tidy(f), last: NewPatientFinder.tidy(l), dob: born, sex: sex,
+                                  email: mail, phone: number), "")
+    }
+
+    /// First and last name from "First Last, born 1950-03-07" as shown beside a Not Filed document.
+    public static func start(from who: String?) -> (first: String, last: String, dob: String) {
+        guard let who = who, !who.isEmpty else { return ("", "", "") }
+        let parts = who.components(separatedBy: ", born ")
+        let words = parts[0].split(separator: " ").map(String.init)
+        let born = parts.count > 1 ? Dates.parse(parts[1])?.us ?? "" : ""
+        guard let last = words.last else { return ("", "", born) }
+        return (words.dropLast().joined(separator: " "), last, born)
+    }
+}
+
 public enum DuplicateCheck {
+    /// For a chart a person asks for: who is already this very person (same name, same date of birth), and
+    /// who else might be (the same name born within five years, or born the same day with a similar name).
+    public static func sort(_ d: NewPatientDetails, named: [PatientRecord], sameDOB: [PatientRecord])
+        -> (same: [PatientRecord], close: [PatientRecord]) {
+        let c = PatientCandidate(last: d.last, first: d.first, dob: d.dob)
+        let same = sameDOB.filter { $0.dob.hasPrefix(d.dob.iso) && Resolver.nameMatches($0, c) }
+        var close = sameNameTooClose(d, named: named.filter { Resolver.nameMatches($0, c) })
+        for r in possible(d, sameDOB: sameDOB) where !close.contains(r) { close.append(r) }
+        return (same, close.filter { !same.contains($0) })
+    }
+
     /// How many single-letter changes turn one word into the other.
     static func distance(_ a: String, _ b: String) -> Int {
         let x = Array(a), y = Array(b)
