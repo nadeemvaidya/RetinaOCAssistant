@@ -152,6 +152,26 @@ public struct PracticeInfo: Equatable {
     public init() {}
 }
 
+/// Finding a patient's last visit, for a letter or a form made away from the day's schedule.
+public enum LastVisit {
+    /// The visits that took place on or before `today` (YYYY-MM-DD), latest first. Cancelled, no-show and
+    /// rescheduled appointments, and anything still in the future, are left out.
+    public static func recent(_ visits: [VisitSummary], today: String, limit: Int = 8) -> [VisitSummary] {
+        Array(visits.filter { $0.happened && !$0.day.isEmpty && $0.day <= today }
+            .sorted { $0.scheduled > $1.scheduled }.prefix(limit))
+    }
+
+    /// The year-long stretches to look through, latest first: each is (from, to), YYYY-MM-DD.
+    public static func windows(today: Date, years: Int = 3) -> [(from: String, to: String)] {
+        let cal = Calendar(identifier: .gregorian)
+        return (0..<years).compactMap { n in
+            guard let end = cal.date(byAdding: .day, value: -365 * n - (n == 0 ? 0 : n), to: today),
+                  let start = cal.date(byAdding: .day, value: -365, to: end) else { return nil }
+            return (Days.iso(start), Days.iso(end))
+        }
+    }
+}
+
 public enum Days {
     private static func formatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()
@@ -196,6 +216,13 @@ extension DrChrono {
         let d = doctor.trimmingCharacters(in: .whitespaces)
         if !d.isEmpty { query.append(("doctor", d)) }
         return try await getAll("/api/appointments", query: query, maxPages: 60).compactMap { VisitSummary($0) }
+    }
+
+    /// One patient's appointments from `from` to `to` (YYYY-MM-DD, inclusive), with each note's locked flag.
+    public func visits(patient: Int, from: String, to: String) async throws -> [VisitSummary] {
+        try await getAll("/api/appointments", query: [("patient", String(patient)), ("date_range", "\(from)/\(to)"),
+                                                      ("verbose", "true"), ("page_size", "50")], maxPages: 6)
+            .compactMap { VisitSummary($0) }.filter { $0.patientID == patient }
     }
 
     public func visit(_ id: Int) async throws -> VisitSummary? {

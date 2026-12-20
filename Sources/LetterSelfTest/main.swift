@@ -288,5 +288,23 @@ same(Config().testMode, true, "the app starts in test mode")
 same(Config().faxFrom, "admin@retinaoc.com", "fax sender")
 documentChecks()
 
+// MARK: last visit
+
+do {
+    func v(_ id: Int, _ when: String, _ status: String = "Complete") -> VisitSummary {
+        VisitSummary(id: id, patientID: 7, doctorID: 1, officeID: 1, scheduled: when, status: status, locked: true, icd10: [])
+    }
+    let all = [v(1, "2026-03-02T09:00:00"), v(2, "2026-11-20T14:30:00"), v(3, "2026-12-01T08:00:00", "Cancelled"),
+               v(4, "2027-01-15T10:00:00"), v(5, "2026-11-20T08:15:00"), v(6, "2026-12-19T16:00:00", "No Show")]
+    same(LastVisit.recent(all, today: "2026-12-19").map { $0.id }, [2, 5, 1], "last visit: latest first, without cancelled, no-show or future ones")
+    same(LastVisit.recent(all, today: "2026-12-19", limit: 1).map { $0.id }, [2], "last visit: the limit")
+    same(LastVisit.recent([v(4, "2027-01-15T10:00:00")], today: "2026-12-19").count, 0, "last visit: only a future appointment")
+    let w = LastVisit.windows(today: Days.date("2026-12-19")!)
+    same(w.count, 3, "last visit: three years of windows")
+    same(w.first?.to, "2026-12-19", "last visit: the first window ends today")
+    same(w.first?.from, "2025-12-19", "last visit: the first window is a year long")
+    same(w.count == 3 && w[1].to < w[0].from && w[2].to < w[1].from, true, "last visit: the windows do not overlap")
+}
+
 print(failures == 0 ? "Self-test passed (\(checks) checks)." : "Self-test: \(failures) of \(checks) checks FAILED.")
 exit(failures == 0 ? 0 : 1)

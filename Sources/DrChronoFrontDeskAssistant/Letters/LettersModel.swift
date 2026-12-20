@@ -287,6 +287,21 @@ final class LettersModel: ObservableObject {
     }
 
     /// Opens the letter for a visit (from the Fax Letter button on the schedule).
+    /// A patient's recent visits, latest first, for the patient search on the main window. Looks back a year
+    /// at a time, up to three years, and stops at the first year that has a visit.
+    func recentVisits(patient: Int) async -> (visits: [VisitSummary], problem: String) {
+        let today = Date()
+        do {
+            for w in LastVisit.windows(today: today) {
+                let found = LastVisit.recent(try await api.visits(patient: patient, from: w.from, to: w.to), today: Days.iso(today))
+                if !found.isEmpty { return (found, "") }
+            }
+            return ([], "No visit in the last three years.")
+        } catch {
+            return ([], session.describe(error))
+        }
+    }
+
     func open(appointment: Int, patientID: Int, patientName: String) {
         target = LetterTarget(id: appointment, patientID: patientID, patientName: patientName)
         Task { await loadDraft() }

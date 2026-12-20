@@ -554,3 +554,13 @@ that counts them:
 If DrChrono raises the limit for your application (email api@drchrono.com with the application's name),
 enter the new number in Settings > Sign-In. If DrChrono does answer 429, the app waits the time it gives
 before any part calls again, and the Chart Filer log says whether it was the hourly limit or "too fast".
+
+## Finding a patient who is not on today's schedule
+
+The bar at the top of the main window searches DrChrono by last name, "last, first" or date of birth. Pick
+the patient (one match is picked for you) and their last visit appears with the same buttons a schedule row
+has: Referrer Letter, Referral Request, DMV Form, Work Excuse, Surgical Packet and the rest. The visit is
+the latest one that took place on or before today; cancelled, no-show, rescheduled and future appointments
+are left out. When there were several, a menu lets you pick an earlier one (up to eight). The app looks
+back a year at a time, up to three years. The Referrer Letter needs a locked note, as on the schedule.
+**Close** puts the bar away. Nothing is written to DrChrono by searching.

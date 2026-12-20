@@ -52,6 +52,8 @@ struct ContentView: View {
             if !session.signedIn {
                 signInView
             } else {
+                PatientLookup()
+                Divider()
                 header
                 Divider()
                 if store.visits.isEmpty {
