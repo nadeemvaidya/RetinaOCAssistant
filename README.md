@@ -460,6 +460,10 @@ balance leaves out what is still owed on those codes from earlier visits too. Fl
 read from the patient's chart and re-read every half hour. Reading the flag names needs DrChrono's `settings`
 permission, the same one the Vital Flowsheet needs.
 
+Opening a visit's arrow shows **Prior balance** under the codes: each earlier visit and code the patient still
+owes on, with the amount. For a flagged patient the drug and injection lines are greyed and marked "copay
+assistance · left out"; the Prior balance column is the sum of the lines that are not greyed.
+
 ## The 401 on /api/users/current
 
 DrChrono answers some addresses with a redirect (asking for the signed-in user is one), and the system

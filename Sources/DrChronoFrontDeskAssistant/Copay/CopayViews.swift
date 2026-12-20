@@ -375,6 +375,7 @@ struct VisitRow: View {
     private var detail: some View {
         VStack(alignment: .leading, spacing: 14) {
             codes
+            if !visit.priorLines.isEmpty { prior }
             Divider()
             DocumentButtons(appointment: visit.id, patientID: visit.patientID, patientName: visit.patient,
                             day: Days.iso(store.date), locked: visit.kind != .unlocked)
@@ -428,6 +429,36 @@ struct VisitRow: View {
     }
 
     @ViewBuilder
+    /// What the prior balance is made of, so a surprising amount can be traced to its visit and code.
+    private var prior: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Prior balance").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                GridRow {
+                    Text("Visit")
+                    Text("Code")
+                    Text("Owed").gridColumnAlignment(.trailing)
+                    Text("")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                ForEach(visit.priorLines) { line in
+                    GridRow {
+                        Text(shortDate(line.serviceDate))
+                        Text(line.code).font(.system(.body, design: .monospaced))
+                        Text(money(line.amount)).monospacedDigit()
+                        Text(line.assisted ? "copay assistance · left out" : "").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .opacity(line.assisted ? 0.55 : 1)
+                }
+            }
+            if visit.copayAssistance {
+                Text("Greyed lines are the drug (J and Q codes) and the injection (67028), which copay assistance pays. They are not in the prior balance.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func lineRow(_ line: CodeLine) -> some View {
         GridRow {
             Button {

@@ -28,6 +28,16 @@ struct CodeLine: Identifiable, Sendable {
     }
 }
 
+/// One billed code from an earlier visit that the patient still owes on (or has a credit on).
+struct PriorLine: Identifiable, Sendable {
+    let id: String
+    let serviceDate: String              // YYYY-MM-DD
+    let code: String
+    let amount: Double
+    /// Paid by copay assistance, so left out of the prior balance.
+    let assisted: Bool
+}
+
 struct CopayVisit: Identifiable, Sendable {
     enum Kind: String, Sendable { case locked, unlocked, billed }
 
@@ -46,6 +56,8 @@ struct CopayVisit: Identifiable, Sendable {
     /// Owed on earlier visits for the drug and injection, which copay assistance pays: already left
     /// out of `priorBalance`. Zero for a patient without the flag.
     var assistedPrior: Double = 0
+    /// What the prior balance is made of, latest visit first.
+    var priorLines: [PriorLine] = []
 
     /// Estimated patient share for today's codes, leaving out excluded ones and those paid by
     /// copay assistance.
@@ -506,11 +518,11 @@ final class CopayStore: ObservableObject {
         let day = rawDay
         let index = HistoryIndex(Array(history.records.values))
         let ignored = ignoredCodes
-        var balances: [String: Double] = [:]
-        var assistedBalances: [String: Double] = [:]     // the part owed on J/Q codes and 67028
-        for r in history.records.values where r.id.hasPrefix("li:") && r.serviceDate < day {
-            balances[r.patient, default: 0] += r.patientBalance
-            if CopayAssistance.covers(code: r.code) { assistedBalances[r.patient, default: 0] += r.patientBalance }
+        // What each patient owes on earlier visits, code by code. The same list gives the total, the part
+        // copay assistance pays (J/Q codes and 67028), and the breakdown shown under the visit.
+        var owed: [String: [HistoryRecord]] = [:]
+        for r in history.records.values where r.id.hasPrefix("li:") && r.serviceDate < day && abs(r.patientBalance) > 0.004 {
+            owed[r.patient, default: []].append(r)
         }
         var built: [CopayVisit] = []
         for visit in raw {
@@ -544,16 +556,20 @@ final class CopayStore: ObservableObject {
             }
             // A flagged patient is not asked for what is owed on the drug and injection of earlier visits either.
             let flagged = info?.assistance ?? false
-            let assistedPrior = flagged ? roundCents(assistedBalances["id:\(visit.patientID)"] ?? 0) : 0
+            let prior = (owed["id:\(visit.patientID)"] ?? [])
+                .sorted { ($0.serviceDate, $0.code, $0.id) > ($1.serviceDate, $1.code, $1.id) }
+                .map { PriorLine(id: $0.id, serviceDate: $0.serviceDate, code: $0.code, amount: $0.patientBalance,
+                                 assisted: flagged && CopayAssistance.covers(code: $0.code)) }
+            let assistedPrior = roundCents(prior.filter { $0.assisted }.reduce(0) { $0 + $1.amount })
             let balance: Double? = info?.historyAt == nil ? nil
-                : roundCents((balances["id:\(visit.patientID)"] ?? 0) - assistedPrior)
+                : roundCents(prior.filter { !$0.assisted }.reduce(0) { $0 + $1.amount })
             built.append(CopayVisit(id: visit.id, patientID: visit.patientID,
                                     patient: info?.name ?? "Patient \(visit.patientID)",
                                     time: visit.time,
                                     insurer: visit.insurer.isEmpty ? "No insurer on file" : visit.insurer,
                                     visitType: visit.visitType, kind: visit.kind,
                                     billingStatus: visit.billingStatus, lines: lines, priorBalance: balance,
-                                    copayAssistance: flagged, assistedPrior: assistedPrior))
+                                    copayAssistance: flagged, assistedPrior: assistedPrior, priorLines: prior))
         }
         visits = built.sorted { ($0.time, $0.id) < ($1.time, $1.id) }
         updateStatus()

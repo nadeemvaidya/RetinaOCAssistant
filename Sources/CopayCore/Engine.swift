@@ -279,7 +279,8 @@ public enum CopayAssistance {
     /// The codes the programme pays: the drug (any J code, or a Q code, which some biosimilars bill
     /// under) and the intravitreal injection, 67028.
     public static func covers(code: String) -> Bool {
-        let c = code.trimmingCharacters(in: .whitespaces).uppercased()
+        // The code alone: anything after it (a modifier written as "67028-RT" or "J0178 JW") is dropped.
+        let c = String(code.trimmingCharacters(in: .whitespaces).uppercased().prefix { $0.isLetter || $0.isNumber })
         if c == "67028" { return true }
         return c.count == 5 && (c.hasPrefix("J") || c.hasPrefix("Q")) && c.dropFirst().allSatisfy { $0.isNumber }
     }
