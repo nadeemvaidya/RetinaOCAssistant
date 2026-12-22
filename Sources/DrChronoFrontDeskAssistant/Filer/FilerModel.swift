@@ -190,12 +190,26 @@ final class FilerModel: ObservableObject {
 
     /// One or two new files join the ordinary queue and are filed straight away. More than that at once
     /// is a batch: all of it (and whatever was still waiting its turn) is held for after hours.
-    private func queue(_ fresh: [(staged: URL, name: String, fax: Bool)]) {
-        if policy.isBatch(waiting: pending.count, fresh: fresh.count) {
+    ///
+    /// Files from the surgery-forms folder are never held: saving a form there is a request to send it
+    /// now, however many are saved together. They go ahead of everything else that is waiting.
+    private func queue(_ all: [(staged: URL, name: String, fax: Bool)]) {
+        let forms = all.filter { $0.fax }
+        let fresh = all.filter { !$0.fax }
+        if !forms.isEmpty {
+            let keep = working ? 1 : 0
+            pending.insert(contentsOf: forms, at: min(keep, pending.count))
+            if forms.count > policy.over {
+                append(.info, "\(forms.count) surgical form file(s) are sent now, one at a time; they are not held as a batch")
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        if policy.isBatch(waiting: pending.filter { !$0.fax }.count, fresh: fresh.count) {
             // The first of `pending` may be in the middle of being filed; it stays where it is.
             let keep = working ? 1 : 0
-            let moved = Array(pending.dropFirst(keep)) + fresh
-            pending = Array(pending.prefix(keep))
+            let rest = Array(pending.dropFirst(keep))
+            let moved = rest.filter { !$0.fax } + fresh
+            pending = Array(pending.prefix(keep)) + rest.filter { $0.fax }
             held += moved
             heldCount = held.count
             append(.info, "\(moved.count) file(s) held as a batch" + (policy.open(hour: Self.hourNow()) || releasedNow

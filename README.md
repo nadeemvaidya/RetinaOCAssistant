@@ -313,6 +313,9 @@ filed in the chart as well**. The two do not depend on each other.
 * **No center named, more than one, or a number or address that is not valid**: nothing is sent, the PDF
   is still filed, a notification says "A PDF was not sent to the surgery center", and the Not Filed tab
   shows it as NOT SENT.
+* **Never held as a batch**: forms saved in this folder are sent straight away, one at a time and ahead of
+  anything else waiting, however many are saved together. (Before, three or more saved at once were held
+  until the evening with other big uploads.)
 * **Filing**: in the chart as `Surgical Forms`, tagged `surgical forms`.
 * **Sending** uses Gmail with Google's own sign-in. The app asks for one Gmail permission, sending;
   it cannot read mail. It sends when Google is signed in as the "Send from" address, or as an account
