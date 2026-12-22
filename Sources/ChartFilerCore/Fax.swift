@@ -18,12 +18,69 @@ public enum FaxRouter {
             let k = key(r.name)
             return k.count >= 5 && doc.contains(k)
         }
+        return narrow(found)
+    }
+
+    /// Of the centers found: when one name is part of another only the longer one counts, and entries
+    /// that send to the same place count once.
+    private static func narrow(_ found: [FaxRecipient]) -> [FaxRecipient] {
         let longest = found.filter { r in
             let k = key(r.name)
             return !found.contains { key($0.name) != k && key($0.name).contains(k) }
         }
         var seen = Set<String>()
         return longest.filter { seen.insert(sameDestination($0)).inserted }
+    }
+
+    /// Words that are in most centers' names and so do not tell one from another.
+    private static let common: Set<String> = ["surgery", "surgical", "surgicenter", "center", "centre", "hospital", "medical",
+                                              "outpatient", "ambulatory", "institute", "clinic", "associates", "group",
+                                              "forms", "form", "physician", "patient", "packet"]
+
+    /// The words of a center's name that could stand for it in a file name: four letters or more, not a common one.
+    static func words(_ name: String) -> [String] {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+            .split { !(($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9")) }.map(String.init)
+            .filter { $0.count >= 4 && !common.contains($0) }
+    }
+
+    /// The listed centers a file name names: by the whole name ("Barranca Surgery Center Forms.pdf") or, when
+    /// none is written out, by a word that only one center has ("Barranca - physician forms.pdf").
+    /// Spacing, case and punctuation do not matter ("LaVeta", "la_veta").
+    public static func named(inFileName file: String, recipients: [FaxRecipient]) -> [FaxRecipient] {
+        var stem = file
+        if let dot = stem.lastIndex(of: "."), stem.distance(from: dot, to: stem.endIndex) <= 5 { stem = String(stem[..<dot]) }
+        let doc = key(stem)
+        let whole = recipients.filter { key($0.name).count >= 5 && doc.contains(key($0.name)) }
+        if !whole.isEmpty { return narrow(whole) }
+        let byWord = recipients.filter { r in
+            let others = Set(recipients.filter { sameDestination($0) != sameDestination(r) }.flatMap { words($0.name) })
+            let own = Set(words(r.name)).subtracting(others)
+            // Two words of a name written together count too: "La Veta" as "laveta".
+            let joined = key(r.name.split(separator: " ").filter { !common.contains($0.lowercased()) }.joined())
+            return own.contains { doc.contains($0) } || (joined.count >= 5 && doc.contains(joined) && !others.contains(joined))
+        }
+        var seen = Set<String>()
+        return byWord.filter { seen.insert(sameDestination($0)).inserted }
+    }
+
+    /// Which center a PDF saved in the surgical forms folder goes to. The file name decides when it names
+    /// one listed center: a form can print one center in its heading and have another ticked, and the
+    /// name is what the person saving it chose. Only when the file name names none is the PDF's text used.
+    public static func choose(fileName: String, text: String, recipients: [FaxRecipient])
+        -> (center: FaxRecipient?, byName: Bool, problem: String) {
+        let named = named(inFileName: fileName, recipients: recipients)
+        if named.count == 1 { return (named[0], true, "") }
+        if named.count > 1 {
+            return (nil, true, "more than one surgery center is named in the file name (" + named.map { $0.name }.joined(separator: ", ") + ")")
+        }
+        let found = matches(text: text, recipients: recipients)
+        if found.count == 1 { return (found[0], false, "") }
+        if found.isEmpty {
+            return (nil, false, "none of the surgery centers listed in Settings is named in the file name or in the PDF")
+        }
+        return (nil, false, "more than one surgery center is named in the PDF (" + found.map { $0.name }.joined(separator: ", ")
+                + "); put the one it is for in the file name and save it in the folder again")
     }
 
     /// Entries that would send to the same place count once.

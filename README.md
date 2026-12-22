@@ -301,8 +301,14 @@ filed in the chart as well**. The two do not depend on each other.
 * **Surgery centers** are in Settings > Chart Filer, under "Surgery centers: fax or email": a name exactly
   as it is printed on the forms (for example `Barranca Surgery Center`), a **Fax / Email** switch, and
   the fax number or the email address. Add as many as you need; each center has its own choice.
-* **Routing**: the PDF's text (OCR for scans) is searched for each name, ignoring case, spacing and line
-  breaks. Exactly one center must be named.
+* **Routing**: the **file name** decides. Put the surgery center in the name of the PDF you save here:
+  the whole name (`Barranca Surgery Center Physician Forms.pdf`) or just the word that sets it apart
+  (`Barranca forms.pdf`, `LaVeta packet.pdf`); case, spacing and punctuation do not matter. This is what
+  makes a form work that prints one center in its heading and has another ticked. Only when the file name
+  names no listed center is the PDF's text searched for the names (OCR for scans), and then exactly one
+  center must be named in it.
+* **Saved again**: a form that was filed but not sent can be renamed with the center and saved in the
+  folder again. It is sent, and not filed a second time. A form is sent to the same place once only.
 * **Fax**: the whole PDF is emailed to `1<number>@nextivafax.com`, from the "Send from" address, with the
   subject `Surgical Forms`, an empty body, and the PDF attached as `SurgicalForms.pdf` (Nextiva refuses
   attachment names with special characters).
@@ -310,7 +316,7 @@ filed in the chart as well**. The two do not depend on each other.
   address with a short text ("Please find the surgical forms attached.", editable in Settings). The
   subject, the text and the attachment name carry no patient details; keep it that way, and email only
   centers that have agreed to receive forms by email.
-* **No center named, more than one, or a number or address that is not valid**: nothing is sent, the PDF
+* **No center named in the file name or the PDF, more than one, or a number or address that is not valid**: nothing is sent, the PDF
   is still filed, a notification says "A PDF was not sent to the surgery center", and the Not Filed tab
   shows it as NOT SENT.
 * **Never held as a batch**: forms saved in this folder are sent straight away, one at a time and ahead of

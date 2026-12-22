@@ -239,14 +239,12 @@ final class Pipeline {
     /// by fax (an email to Nextiva's fax address) or as an email attachment to the center's own address.
     private func sendFax(_ job: Job, text: String) async {
         let cfg = job.cfg
-        let found = FaxRouter.matches(text: text, recipients: cfg.faxRecipients)
-        guard found.count == 1 else {
-            notFaxed(job, found.isEmpty
-                ? "none of the surgery centers listed in Settings is named in the PDF"
-                : "more than one surgery center is named in the PDF (" + found.map { $0.name }.joined(separator: ", ") + ")")
+        // The file name decides when it names a center; the PDF's text is used only when it does not.
+        let choice = FaxRouter.choose(fileName: job.originalName, text: text, recipients: cfg.faxRecipients)
+        guard let center = choice.center else {
+            notFaxed(job, choice.problem)
             return
         }
-        let center = found[0]
         let byEmail = center.delivery == .email
         guard var to = FaxRouter.destination(for: center, domain: cfg.faxDomain) else {
             notFaxed(job, byEmail
@@ -304,9 +302,16 @@ final class Pipeline {
         job.folders.ensure()
 
         if store.done("\(job.sha)|finished") != nil {
-            Folders.move(staged, to: job.folders.duplicates, as: originalName)
+            // Already in the chart. A form saved in the surgical forms folder again (under a name that says
+            // which center, after it was not sent the first time) is still sent: once to each place at most.
+            if isFax { await sendFax(job, text: "") }
+            let place = Folders.move(staged, to: job.folders.duplicates, as: originalName) ?? staged
             log(.info, "File \(job.ref): this exact file was already filed; set aside as a duplicate")
-            return FileOutcome()
+            for reason in job.notFaxed {
+                store.add(ReviewItem(filePath: place.path, originalName: originalName, kind: "Fax", reason: reason,
+                                     patientID: nil, taskID: nil, sha: job.sha, unfiled: false, fromFax: true))
+            }
+            return FileOutcome(unfiled: 0, attention: 0, unfaxed: job.notFaxed.count)
         }
 
         let pdf: LoadedPDF
@@ -314,7 +319,7 @@ final class Pipeline {
             pdf = try PDFWork.load(staged)
         } catch {
             fail(job, kind: .general, Self.say(error))
-            if isFax { notFaxed(job, "the PDF could not be read, so the surgery center is unknown") }
+            if isFax { notFaxed(job, "the PDF could not be opened, so it was not sent") }
             return finish(job)
         }
         let text = pdf.lines.map { $0.text }.joined(separator: "\n")
@@ -322,7 +327,7 @@ final class Pipeline {
         guard !pdf.lines.isEmpty || manual[job.sha]?.patients[0] != nil else {
             fail(job, kind: .general, "no text could be read from the PDF, even with OCR")
             job.choosable[job.failures.count - 1] = (0, "", false)
-            if isFax { notFaxed(job, "no text could be read from the PDF, so the surgery center is unknown") }
+            if isFax { await sendFax(job, text: "") }
             return finish(job)
         }
 

@@ -196,6 +196,27 @@ expect(FaxRouter.matches(text: "Newport Bay Surgery Center North, Suite 2", reci
 expect(FaxRouter.matches(text: "Barranca Surgery Center or Newport Bay Surgery Center", recipients: centers).count == 2,
        "fax: two centers named means no automatic fax")
 expect(FaxRouter.matches(text: "Some other facility", recipients: centers).isEmpty, "fax: no center named")
+do {
+    var barranca = FaxRecipient(); barranca.name = "Barranca Surgery Center"; barranca.fax = "9495550101"
+    var laVeta = FaxRecipient(); laVeta.name = "La Veta Surgical Center"; laVeta.fax = "7145550102"
+    var north = FaxRecipient(); north.name = "Newport Bay Surgery Center North"; north.fax = "9495550103"
+    var bay = FaxRecipient(); bay.name = "Newport Bay Surgery Center"; bay.fax = "9495550104"
+    let all = [barranca, laVeta, north, bay]
+    let form = "LA VETA SURGICAL CENTER\nFacility: [ ] La Veta Surgical Center [x] Barranca Surgery Center"
+    func to(_ file: String, _ text: String = form) -> String? { FaxRouter.choose(fileName: file, text: text, recipients: all).center?.name }
+    expect(to("Barranca Surgery Center Physician Forms.pdf") == "Barranca Surgery Center", "fax: the file name decides over the form's heading")
+    expect(to("barranca_forms_2026-12-21.PDF") == "Barranca Surgery Center", "fax: one word of the center's name in the file name is enough")
+    expect(to("Smith LaVeta packet.pdf") == "La Veta Surgical Center", "fax: La Veta written as one word")
+    expect(to("la veta surgical center.pdf") == "La Veta Surgical Center", "fax: whole name in the file name, any case")
+    expect(to("Newport Bay Surgery Center North forms.pdf") == "Newport Bay Surgery Center North", "fax: the longer of two names in the file name")
+    expect(to("scan0001.pdf") == nil, "fax: a form naming two centers is not sent when the file name names neither")
+    expect(FaxRouter.choose(fileName: "scan0001.pdf", text: form, recipients: all).problem.contains("file name"), "fax: the reason says to use the file name")
+    expect(to("scan0001.pdf", "Surgery at Barranca Surgery Center") == "Barranca Surgery Center", "fax: the PDF's text is used when the file name names no center")
+    expect(to("Barranca and La Veta.pdf") == nil, "fax: two centers in the file name")
+    expect(to("Surgery Center Forms.pdf", "nothing") == nil, "fax: common words alone name no center")
+    expect(to("Barranca.pdf", "") == "Barranca Surgery Center", "fax: the file name is enough when the PDF has no text")
+    expect(FaxRouter.choose(fileName: "Barranca.pdf", text: form, recipients: all).byName, "fax: says it went by the file name")
+}
 expect(FaxRouter.address(fax: "(949) 555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from a 10-digit number")
 expect(FaxRouter.address(fax: "1-949-555-0101", domain: "nextivafax.com") == "19495550101@nextivafax.com", "fax address from an 11-digit number")
 expect(FaxRouter.address(fax: "555-0101", domain: "nextivafax.com") == nil, "a short fax number is refused")
